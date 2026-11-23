@@ -436,6 +436,22 @@ test('the select mode can be switched off from the same seat', () => {
   assert.match(code, /selectActive \? 'true' : undefined/)
   // The seat stays visible while the mode is on: a hover-only exit is a trap.
   assert.match(code, /\.dsm-workspace-action\[data-active='true'\]\{opacity:1/)
+  // At rest it keeps 55% opacity, which only works when the rule is declared
+  // after the base action rule that dims every seat to 0.
+  const baseAt = code.indexOf('.dsm-workspace-action{display:inline-flex')
+  const restAt = code.indexOf('.dsm-workspace-select{opacity:.55}')
+  assert.ok(baseAt > 0 && restAt > baseAt, 'the select seat must out-cascade the dimmed base rule')
+})
+
+test('the mode toggle never takes the row-end seat the host keeps for new session', () => {
+  // The host's own workspace row ends with "new session"; a mode switch parked
+  // in that seat is read as the create button and swallows the click. The
+  // toggle renders before the create seat, and the two are 8px apart.
+  const selectAt = code.indexOf("'dsm-workspace-action dsm-workspace-select'")
+  const startAt = code.indexOf("'dsm-workspace-action dsm-workspace-start'")
+  assert.ok(selectAt > 0, 'the select toggle must still render its own seat')
+  assert.ok(startAt > selectAt, 'new session must stay rightmost in the workspace row')
+  assert.match(code, /\.dsm-workspace-start\{margin-left:4px\}/)
 })
 
 test('a rejected rename shows the host reason instead of an inert dialog', () => {

@@ -906,10 +906,6 @@ const css = `
 .dsm-heading-count{flex:none;font-size:11px;line-height:16px;color:var(--dsw-alias-label-tertiary);font-variant-numeric:tabular-nums}
 .dsm-workspace-action{margin-right:4px}
 .dsm-workspace-action[data-active='true']{opacity:1;color:var(--dsw-alias-state-business-primary)}
-/* Bulk selection is a primary capability of this region: its seat stays
-   visible at rest instead of appearing only on hover. */
-.dsm-workspace-select{opacity:.55}
-.dsm-section-row:hover .dsm-workspace-select,.dsm-workspace-select:focus-visible{opacity:1}
 .dsm-section-row{position:sticky;top:0;z-index:2;display:flex;align-items:center;height:32px;background:var(--dsw-specific-sidebar-fill)}
 /* macOS: the sidebar is window vibrancy and the host makes its own fill
  * transparent there, so a themed opaque fill reads as a foreign slab (its
@@ -918,6 +914,10 @@ const css = `
 [data-platform='darwin'] .dsm-heading-row,[data-platform='darwin'] .dsm-project-header,[data-platform='darwin'] .dsm-section-row{background:color-mix(in srgb,var(--dsw-alias-label-primary) 6%,transparent);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px)}
 .dsm-section-row:hover .dsm-workspace-action,.dsm-section-row:focus-within .dsm-workspace-action{opacity:1}
 .dsm-workspace-action{display:inline-flex;align-items:center;justify-content:center;box-sizing:border-box;width:24px;height:20px;flex:0 0 24px;margin-right:4px;padding:0;border:0;border-radius:var(--dsw-radius-sm);background:transparent;color:var(--dsw-alias-label-tertiary);opacity:0;cursor:pointer}
+/* Bulk selection is a primary capability of this region: its seat stays
+ * visible at rest instead of appearing only on hover. It has to be declared
+ * after the base action rule, which dims every seat in the row to 0. */
+.dsm-workspace-select{opacity:.55}
 .dsm-workspace-action:hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}
 /* The first folder has no strip to host its create button, so the workspace
  * header carries a folder-plus seat. It is only rendered while the workspace
@@ -925,6 +925,10 @@ const css = `
 .dsm-workspace-folder{position:relative;opacity:1}
 .dsm-workspace-folder .dsm-folder-plus{position:absolute;right:-1px;bottom:0;pointer-events:none;color:var(--dsw-alias-label-tertiary)}
 .dsm-workspace-folder:hover .dsm-folder-plus{color:var(--dsw-alias-label-primary)}
+/* The create seat keeps its distance from the mode toggle: 4px of the toggle's
+ * own margin plus this one. It is stated as a left margin because the base
+ * .dsm-workspace-action rule owns margin-right further down the sheet. */
+.dsm-workspace-start{margin-left:4px}
 .dsm-section-header{display:flex;align-items:center;flex:1;min-width:0;height:32px;touch-action:none;padding:0 8px;padding-inline-start:20px;border:0;border-radius:var(--dsw-radius-md);background:transparent;color:var(--dsw-alias-label-primary);font:inherit;text-align:left;cursor:pointer}
 .dsm-section-header:hover{background:var(--dsw-alias-interactive-bg-hover)}
 .dsm-section-label{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:14px;line-height:20px;font-weight:600;margin:0 6px 0 4px}
@@ -1746,13 +1750,9 @@ function Section(props) {
       'aria-label': newFolderLabel,
       onClick: (event) => { event.stopPropagation(); onNewFolder(sectionKey) },
     }, h(IconFolderCloseRegular, { size: 14 }), h(IconPlusOutlineRegular, { size: 8, className: 'dsm-folder-plus' })),
-    onStart === undefined ? null : h('button', {
-      type: 'button',
-      className: 'dsm-workspace-action',
-      title: props.startLabel,
-      'aria-label': props.startLabel,
-      onClick: (event) => { event.stopPropagation(); onStart(sectionKey) },
-    }, h(IconPlusOutlineRegular, { size: 14 })),
+    // The mode toggle sits inboard of the create seats. The host's own workspace
+    // row ends with "new session", so a mode switch parked in that last seat is
+    // read — and hit — as the create button.
     onSelectMode === undefined ? null : h('button', {
       type: 'button',
       className: 'dsm-workspace-action dsm-workspace-select',
@@ -1765,7 +1765,14 @@ function Section(props) {
       onClick: (event) => { event.stopPropagation(); onSelectMode(sectionKey) },
     }, selectActive
       ? h(IconCloseFillRegular, { size: 12 })
-      : h(IconCheckCircleOutlineRegular, { size: 14 }))),
+      : h(IconCheckCircleOutlineRegular, { size: 14 })),
+    onStart === undefined ? null : h('button', {
+      type: 'button',
+      className: 'dsm-workspace-action dsm-workspace-start',
+      title: props.startLabel,
+      'aria-label': props.startLabel,
+      onClick: (event) => { event.stopPropagation(); onStart(sectionKey) },
+    }, h(IconPlusOutlineRegular, { size: 14 }))),
   expanded ? h('div', { className: body === undefined ? 'dsm-list' : 'dsm-folder-body' },
     body === undefined ? page.visible.map(renderRow) : body) : null,
   expanded && body === undefined && showPageControl ? h('button', {
