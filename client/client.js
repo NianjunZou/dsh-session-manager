@@ -2738,8 +2738,10 @@ window.__ModuleLoader__.load({
     .dsm-workspace-folder:hover .dsm-folder-plus{color:var(--dsw-alias-label-primary)}
     /* The create seat keeps its distance from the mode toggle: 4px of the toggle's
      * own margin plus this one. It is stated as a left margin because the base
-     * .dsm-workspace-action rule owns margin-right further down the sheet. */
-    .dsm-workspace-start{margin-left:4px}
+     * .dsm-workspace-action rule owns margin-right further down the sheet. The seat
+     * also stays lit at rest: new session is the row's primary action, and a plus
+     * that only exists on hover is one the row's owner never finds. */
+    .dsm-workspace-start{margin-left:4px;opacity:1}
     .dsm-section-header{display:flex;align-items:center;flex:1;min-width:0;height:32px;touch-action:none;padding:0 8px;padding-inline-start:20px;border:0;border-radius:var(--dsw-radius-md);background:transparent;color:var(--dsw-alias-label-primary);font:inherit;text-align:left;cursor:pointer}
     .dsm-section-header:hover{background:var(--dsw-alias-interactive-bg-hover)}
     .dsm-section-label{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:14px;line-height:20px;font-weight:600;margin:0 6px 0 4px}

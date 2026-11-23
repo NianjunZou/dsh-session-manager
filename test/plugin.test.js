@@ -451,7 +451,9 @@ test('the mode toggle never takes the row-end seat the host keeps for new sessio
   const startAt = code.indexOf("'dsm-workspace-action dsm-workspace-start'")
   assert.ok(selectAt > 0, 'the select toggle must still render its own seat')
   assert.ok(startAt > selectAt, 'new session must stay rightmost in the workspace row')
-  assert.match(code, /\.dsm-workspace-start\{margin-left:4px\}/)
+  // New session is the row's primary action: it keeps the last seat lit at rest
+  // rather than appearing only when the row is hovered.
+  assert.match(code, /\.dsm-workspace-start\{margin-left:4px;opacity:1\}/)
 })
 
 test('a rejected rename shows the host reason instead of an inert dialog', () => {
