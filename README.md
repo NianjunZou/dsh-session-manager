@@ -99,10 +99,11 @@ DSH 客户端对"会话失败"没有权威信号：`SessionStatus` 只有 `runni
 
 ## 兼容性
 
-针对 DSH desktop 的 web client 开发与测试，已验证基线 **`dsh-v0.2.2-rc.1`**（`client-ui-slots` /
-`client-ui-sidebar` / `client-ui-workspace` / `client-ui-session` 的 `0.2.2-rc.1` 契约）。
+针对 DSH desktop 的 web client 开发与测试，已验证基线 **`dsh-v0.2.2-rc.5`**（`client-ui-slots` /
+`client-ui-sidebar` / `client-ui-workspace` / `client-ui-session` 的 `0.2.2-rc.5` 契约）。
 peer 范围 `>=0.2.0-alpha.0 <0.3.0-0` 按 DSH 运行时的 `includePrerelease` 语义覆盖 0.2.1-alpha.5 与
-0.2.2-rc.1，并排除 0.3.0-alpha.*。其它 DSH 版本可能因客户端服务/slot 契约变化而需适配。
+0.2.2-rc.1、0.2.2-rc.5，并排除 0.3.0-alpha.*。其它 DSH 版本可能因客户端服务/slot 契约变化而需适配。
+`test/alignment.test.js` 的 `RELEASE` 常量记录本基线，迁移时改这一处并同步本节；该 lane 一次只校验一个版本。
 
 ## 与官方会话区的关系（0.1.7 已知取舍）
 

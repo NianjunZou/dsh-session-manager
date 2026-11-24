@@ -18,12 +18,18 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs'
-import { createRequire } from 'node:module'
 import { join, resolve } from 'node:path'
 
 const source = process.env.DSH_SOURCE ? resolve(process.env.DSH_SOURCE) : undefined
 const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'))
 const code = readFileSync(new URL('../client/client.js', import.meta.url), 'utf8')
+
+/**
+ * The DSH release this lane is pinned to. Bump it together with the README
+ * compatibility note whenever the maintained baseline moves; the lane verifies
+ * one release at a time by design.
+ */
+const RELEASE = '0.2.2-rc.5'
 
 const skip = source === undefined
   ? 'set DSH_SOURCE=<dsh checkout> to run the exact-source alignment lane'
@@ -74,13 +80,59 @@ function workspacePackages() {
   return packages
 }
 
+/**
+ * Compare two DSH release strings with semver precedence: numeric core first,
+ * then dot-separated prerelease identifiers, where a release outranks its own
+ * prereleases and a numeric identifier ranks below an alphanumeric one.
+ *
+ * The lane only needs `>=lower <upper`, so it stays independent of whatever the
+ * checkout happens to have installed.
+ */
+function compareReleases(a, b) {
+  const parse = (value) => {
+    const [core, prerelease = ''] = value.split('-', 2)
+    return {
+      core: core.split('.').map(Number),
+      prerelease: prerelease === ''
+        ? []
+        : prerelease.split('.').map((id) => (/^\d+$/.test(id) ? Number(id) : id)),
+    }
+  }
+  const left = parse(a)
+  const right = parse(b)
+  for (let index = 0; index < Math.max(left.core.length, right.core.length); index += 1) {
+    const delta = (left.core[index] ?? 0) - (right.core[index] ?? 0)
+    if (delta !== 0) return Math.sign(delta)
+  }
+  if (left.prerelease.length === 0 || right.prerelease.length === 0) {
+    return Math.sign(right.prerelease.length - left.prerelease.length)
+  }
+  for (let index = 0; index < Math.max(left.prerelease.length, right.prerelease.length); index += 1) {
+    const one = left.prerelease[index]
+    const other = right.prerelease[index]
+    if (one === undefined || other === undefined) return one === undefined ? -1 : 1
+    if (one === other) continue
+    const oneNumeric = typeof one === 'number'
+    const otherNumeric = typeof other === 'number'
+    if (oneNumeric && otherNumeric) return Math.sign(one - other)
+    if (oneNumeric !== otherNumeric) return oneNumeric ? -1 : 1
+    return one < other ? -1 : 1
+  }
+  return 0
+}
+
+/** Test one `>=lower <upper` range the way the DSH runtime reads it. */
+function inRange(version, lower, upper) {
+  return compareReleases(version, lower) >= 0 && compareReleases(version, upper) < 0
+}
+
 test('the claimed DSH release is the checkout under test', { skip }, () => {
   // The declared range must *cover* the release we verified against.
   const range = pkg.peerDependencies['@deepseek-ai/dsh-client-ui-slots']
   assert.match(range, /^>=0\.2\.0-alpha\.0 <0\.3\.0-0$/)
   const slots = workspacePackages().get('@deepseek-ai/dsh-client-ui-slots')
   assert.ok(slots, 'the checkout must contain the slots package')
-  assert.equal(slots.manifest.version, '0.2.2-rc.1')
+  assert.equal(slots.manifest.version, RELEASE)
   // A range that covers the release must also be the version we write down.
   assert.match(pkg.peerDependencies['@deepseek-ai/dsh-client-ui-slots'], /0\.2\.0-alpha\.0/)
 })
@@ -105,15 +157,21 @@ test('every peer range accepts the checkout it claims to support', { skip }, () 
       assert.match(found.manifest.version, /^4\./, 'cordis major moved')
       continue
     }
-    assert.equal(found.manifest.version, '0.2.2-rc.1', `${name} version moved`)
+    assert.equal(found.manifest.version, RELEASE, `${name} version moved`)
     assert.equal(range, '>=0.2.0-alpha.0 <0.3.0-0', `${name} range changed`)
   }
 })
 
 test('the occupied cell is still a single root slot the shipped browser fills', { skip }, () => {
   const sidebar = read('packages/client/ui-sidebar/src/client/contract/slots.ts')
-  assert.match(sidebar, /'sidebar\.workspaces':\s*\{\s*kind: 'single'[;,]/)
-  assert.match(sidebar, /scope: 'root'/)
+  // The declaration may be written on one line or across several, so read the
+  // entry body instead of matching a layout.
+  const start = sidebar.search(/['"]sidebar\.workspaces['"]:\s*\{/)
+  assert.notEqual(start, -1, 'ui-sidebar no longer declares sidebar.workspaces')
+  const body = sidebar.slice(sidebar.indexOf('{', start) + 1)
+  const declaration = body.slice(0, body.indexOf('}'))
+  assert.match(declaration, /kind:\s*'single'/, 'the cell stopped being a single occupant')
+  assert.match(declaration, /scope:\s*'root'/, 'the cell stopped being shell-scoped')
   const workspace = read('packages/client/ui-workspace/src/client/index.ts')
   assert.match(workspace, /ctx\.slots\.register\(\s*\{\s*name: 'sidebar\.workspaces'/)
   // Our registration must shadow it, and must not collide with the other
@@ -264,9 +322,12 @@ test('the folder design host assumptions still hold', { skip }, () => {
 })
 
 test('the peer range covers the checkout and excludes the next minor prerelease', { skip }, () => {
-  const requireFromDsh = createRequire(join(source, 'package.json'))
-  const semver = requireFromDsh('semver')
   const range = pkg.peerDependencies['@deepseek-ai/dsh-client-ui-slots']
-  assert.equal(semver.satisfies('0.2.2-rc.1', range, { includePrerelease: true }), true)
-  assert.equal(semver.satisfies('0.3.0-alpha.0', range, { includePrerelease: true }), false)
+  // The repository uses the two-clause form; assert that shape before reading it
+  // so an unexpected range fails here instead of being silently mis-evaluated.
+  const bounds = /^>=(\S+) <(\S+)$/.exec(range)
+  assert.ok(bounds, `unexpected peer range shape: ${range}`)
+  const [, lower, upper] = bounds
+  assert.equal(inRange(RELEASE, lower, upper), true, `${RELEASE} must satisfy ${range}`)
+  assert.equal(inRange('0.3.0-alpha.0', lower, upper), false, 'the next minor prerelease must stay out')
 })
