@@ -1226,6 +1226,76 @@ export function sanitizeQuery(value, maxUnits = SEARCH_QUERY_MAX_UNITS) {
   return withoutNul.slice(0, end)
 }
 
+/** Current persisted schema for the plugin-owned review-later set. */
+export const REVIEW_SCHEMA_VERSION = 1
+/** Immutable empty review-later state, also the store's initial value. */
+export const REVIEW_INIT = Object.freeze({
+  v: REVIEW_SCHEMA_VERSION,
+  ids: Object.freeze([]),
+})
+
+/**
+ * Classify and sanitize the review-later store without ever mutating its input.
+ * A future schema is read-only so an older plugin cannot erase newer marks.
+ * @param {unknown} raw - persisted store value.
+ * @returns {{mode: 'empty'|'ok'|'readonly', reason?: 'newer'|'unrecognized', state: object}}
+ */
+export function readReviewState(raw) {
+  if (raw === undefined || raw === null || raw === REVIEW_INIT) return { mode: 'empty', state: REVIEW_INIT }
+  if (!isPlainObject(raw)) return { mode: 'readonly', reason: 'unrecognized', state: REVIEW_INIT }
+  if (raw.v !== REVIEW_SCHEMA_VERSION) {
+    return Number.isInteger(raw.v) && raw.v > REVIEW_SCHEMA_VERSION
+      ? { mode: 'readonly', reason: 'newer', state: REVIEW_INIT }
+      : { mode: 'readonly', reason: 'unrecognized', state: REVIEW_INIT }
+  }
+  const ids = []
+  const seen = new Set()
+  for (const id of Array.isArray(raw.ids) ? raw.ids : []) {
+    if (!isSafeKey(id) || seen.has(id)) continue
+    seen.add(id)
+    ids.push(id)
+  }
+  return ids.length === 0 ? { mode: 'ok', state: REVIEW_INIT } : { mode: 'ok', state: { v: REVIEW_SCHEMA_VERSION, ids } }
+}
+
+/**
+ * Return the valid session IDs in a review-later snapshot.
+ * @param {unknown} raw - persisted store value.
+ * @returns {Set<string>} marked session IDs.
+ */
+export function reviewIdsOf(raw) {
+  return new Set(readReviewState(raw).state.ids)
+}
+
+/**
+ * Mark or unmark one session in a writable v1 state.
+ * @param {object} state - a sanitized v1 review state.
+ * @param {string} sessionId - Host session ID.
+ * @param {boolean} marked - whether the session should remain for later review.
+ * @returns {object} the next state, or the same reference when unchanged/invalid.
+ */
+export function setReviewLater(state, sessionId, marked) {
+  if (!isPlainObject(state) || state.v !== REVIEW_SCHEMA_VERSION || !isSafeKey(sessionId)) return state
+  const current = Array.isArray(state.ids) ? state.ids.filter(isSafeKey) : []
+  const ids = new Set(current)
+  if (marked === true) ids.add(sessionId)
+  else ids.delete(sessionId)
+  const next = [...ids]
+  if (next.length === current.length && next.every((id, index) => id === current[index])) return state
+  return next.length === 0 ? REVIEW_INIT : { v: REVIEW_SCHEMA_VERSION, ids: next }
+}
+
+/**
+ * Normalize a value for local search. Query and candidate text share the same
+ * NFKC/case-folding rules, while rendered title highlighting keeps its original
+ * text and ranges.
+ * @param {unknown} value - candidate text.
+ * @returns {string} normalized search text.
+ */
+export function normalizeSearchText(value) {
+  return String(value ?? '').normalize('NFKC').toLowerCase()
+}
+
 /**
  * Split a query into the terms every local match must satisfy.
  *
@@ -1237,7 +1307,7 @@ export function sanitizeQuery(value, maxUnits = SEARCH_QUERY_MAX_UNITS) {
  */
 export function searchTerms(query) {
   const terms = []
-  for (const part of String(query ?? '').normalize('NFKC').toLowerCase().split(/\s+/u)) {
+  for (const part of normalizeSearchText(query).split(/\s+/u)) {
     if (part !== '' && !terms.includes(part)) terms.push(part)
   }
   return terms
@@ -1720,7 +1790,7 @@ export function workspaceLabelOf(cwd) {
  *
  * Local matches come first (most recently active first, the same ordering the
  * list uses), then content hits the local pass did not already include. Every
- * whitespace-separated term must appear in the title or the workspace label,
+ * whitespace-separated term must appear in the title, session ID or workspace label,
  * so a two-word query narrows instead of widening. Blank placeholders never
  * match, because their canonical title is localized.
  *
@@ -1756,9 +1826,10 @@ export function buildSearchNodes(input) {
   for (const id of list?.ids || []) {
     if (!visible(id)) continue
     const row = byId[id]
-    const title = titleOf(row).toLowerCase()
-    const label = labelOf(row).toLowerCase()
-    if (terms.every(term => title.includes(term) || label.includes(term))) local.push(id)
+    const title = normalizeSearchText(titleOf(row))
+    const label = normalizeSearchText(labelOf(row))
+    const sessionId = normalizeSearchText(row.id ?? id)
+    if (terms.every(term => title.includes(term) || label.includes(term) || sessionId.includes(term))) local.push(id)
   }
 
   const snippetById = new Map()

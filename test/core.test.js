@@ -25,6 +25,11 @@ import {
   buildFolderView,
   buildFolderViews,
   buildSearchNodes,
+  REVIEW_INIT,
+  readReviewState,
+  reviewIdsOf,
+  setReviewLater,
+  normalizeSearchText,
   createFolder,
   deleteFolder,
   folderNameError,
@@ -872,6 +877,35 @@ test('buildSearchNodes merges local title matches with content hits', () => {
   assert.equal(result.nodes.some(node => node.id === 'child' || node.id === 'blank'), false)
 })
 
+test('buildSearchNodes matches normalized session IDs as well as title and workspace', () => {
+  const sessionId = 'S-ＡＰＩ-42'
+  const result = buildSearchNodes({
+    list: list([{ id: sessionId, displayTitle: '发布验收', updatedAt: 4 }]),
+    workspaces: [],
+    query: 'api 42',
+    items: [],
+    limit: 10,
+    archivedSessionIds: [],
+    archivedFilter: 'default',
+  })
+  assert.deepEqual(result.nodes.map(node => node.id), [sessionId])
+})
+
+test('review-later state is versioned, sanitized, and immutable on no-op', () => {
+  assert.deepEqual(readReviewState(undefined), { mode: 'empty', state: REVIEW_INIT })
+  const state = readReviewState({ v: 1, ids: ['a', 'a', '', '__proto__', 'b'] })
+  assert.deepEqual(state.state.ids, ['a', 'b'])
+  assert.deepEqual([...reviewIdsOf(state.state)], ['a', 'b'])
+  const marked = setReviewLater(state.state, 'c', true)
+  assert.deepEqual(marked.ids, ['a', 'b', 'c'])
+  assert.equal(setReviewLater(marked, 'c', true), marked)
+  assert.deepEqual(setReviewLater(marked, 'b', false).ids, ['a', 'c'])
+  assert.equal(readReviewState({ v: 2, ids: ['future'] }).mode, 'readonly')
+})
+
+test('normalizeSearchText folds width and case for candidate text', () => {
+  assert.equal(normalizeSearchText(' ＡＰＩ '), ' api ')
+})
 test('searchTerms normalizes width and case, and drops repeated terms', () => {
   assert.deepEqual(searchTerms('  API  api  会话 '), ['api', '会话'])
   assert.deepEqual(searchTerms('ＡＰＩ'), ['api'])

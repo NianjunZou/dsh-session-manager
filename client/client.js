@@ -1240,6 +1240,76 @@ window.__ModuleLoader__.load({
       return withoutNul.slice(0, end)
     }
 
+    /** Current persisted schema for the plugin-owned review-later set. */
+    const REVIEW_SCHEMA_VERSION = 1
+    /** Immutable empty review-later state, also the store's initial value. */
+    const REVIEW_INIT = Object.freeze({
+      v: REVIEW_SCHEMA_VERSION,
+      ids: Object.freeze([]),
+    })
+
+    /**
+     * Classify and sanitize the review-later store without ever mutating its input.
+     * A future schema is read-only so an older plugin cannot erase newer marks.
+     * @param {unknown} raw - persisted store value.
+     * @returns {{mode: 'empty'|'ok'|'readonly', reason?: 'newer'|'unrecognized', state: object}}
+     */
+    function readReviewState(raw) {
+      if (raw === undefined || raw === null || raw === REVIEW_INIT) return { mode: 'empty', state: REVIEW_INIT }
+      if (!isPlainObject(raw)) return { mode: 'readonly', reason: 'unrecognized', state: REVIEW_INIT }
+      if (raw.v !== REVIEW_SCHEMA_VERSION) {
+        return Number.isInteger(raw.v) && raw.v > REVIEW_SCHEMA_VERSION
+          ? { mode: 'readonly', reason: 'newer', state: REVIEW_INIT }
+          : { mode: 'readonly', reason: 'unrecognized', state: REVIEW_INIT }
+      }
+      const ids = []
+      const seen = new Set()
+      for (const id of Array.isArray(raw.ids) ? raw.ids : []) {
+        if (!isSafeKey(id) || seen.has(id)) continue
+        seen.add(id)
+        ids.push(id)
+      }
+      return ids.length === 0 ? { mode: 'ok', state: REVIEW_INIT } : { mode: 'ok', state: { v: REVIEW_SCHEMA_VERSION, ids } }
+    }
+
+    /**
+     * Return the valid session IDs in a review-later snapshot.
+     * @param {unknown} raw - persisted store value.
+     * @returns {Set<string>} marked session IDs.
+     */
+    function reviewIdsOf(raw) {
+      return new Set(readReviewState(raw).state.ids)
+    }
+
+    /**
+     * Mark or unmark one session in a writable v1 state.
+     * @param {object} state - a sanitized v1 review state.
+     * @param {string} sessionId - Host session ID.
+     * @param {boolean} marked - whether the session should remain for later review.
+     * @returns {object} the next state, or the same reference when unchanged/invalid.
+     */
+    function setReviewLater(state, sessionId, marked) {
+      if (!isPlainObject(state) || state.v !== REVIEW_SCHEMA_VERSION || !isSafeKey(sessionId)) return state
+      const current = Array.isArray(state.ids) ? state.ids.filter(isSafeKey) : []
+      const ids = new Set(current)
+      if (marked === true) ids.add(sessionId)
+      else ids.delete(sessionId)
+      const next = [...ids]
+      if (next.length === current.length && next.every((id, index) => id === current[index])) return state
+      return next.length === 0 ? REVIEW_INIT : { v: REVIEW_SCHEMA_VERSION, ids: next }
+    }
+
+    /**
+     * Normalize a value for local search. Query and candidate text share the same
+     * NFKC/case-folding rules, while rendered title highlighting keeps its original
+     * text and ranges.
+     * @param {unknown} value - candidate text.
+     * @returns {string} normalized search text.
+     */
+    function normalizeSearchText(value) {
+      return String(value ?? '').normalize('NFKC').toLowerCase()
+    }
+
     /**
      * Split a query into the terms every local match must satisfy.
      *
@@ -1251,7 +1321,7 @@ window.__ModuleLoader__.load({
      */
     function searchTerms(query) {
       const terms = []
-      for (const part of String(query ?? '').normalize('NFKC').toLowerCase().split(/\s+/u)) {
+      for (const part of normalizeSearchText(query).split(/\s+/u)) {
         if (part !== '' && !terms.includes(part)) terms.push(part)
       }
       return terms
@@ -1734,7 +1804,7 @@ window.__ModuleLoader__.load({
      *
      * Local matches come first (most recently active first, the same ordering the
      * list uses), then content hits the local pass did not already include. Every
-     * whitespace-separated term must appear in the title or the workspace label,
+     * whitespace-separated term must appear in the title, session ID or workspace label,
      * so a two-word query narrows instead of widening. Blank placeholders never
      * match, because their canonical title is localized.
      *
@@ -1770,9 +1840,10 @@ window.__ModuleLoader__.load({
       for (const id of list?.ids || []) {
         if (!visible(id)) continue
         const row = byId[id]
-        const title = titleOf(row).toLowerCase()
-        const label = labelOf(row).toLowerCase()
-        if (terms.every(term => title.includes(term) || label.includes(term))) local.push(id)
+        const title = normalizeSearchText(titleOf(row))
+        const label = normalizeSearchText(labelOf(row))
+        const sessionId = normalizeSearchText(row.id ?? id)
+        if (terms.every(term => title.includes(term) || label.includes(term) || sessionId.includes(term))) local.push(id)
       }
 
       const snippetById = new Map()
@@ -1950,6 +2021,24 @@ window.__ModuleLoader__.load({
         return createSnapshotStore({}, { persist: { name: 'dsh-session-manager.priority' } })
       } catch {
         return observable({})
+      }
+    }
+
+    /** Namespaced key for the plugin-owned review-later markers. */
+    const REVIEW_KEY = 'dsh-plugin:dsh-session-manager:review-later'
+
+    /**
+     * The review-later set uses a versioned pure state so an older plugin never
+     * overwrites data from a newer schema. Missing storage is a valid empty state.
+     * @param {Function} require - the module loader's resolve function.
+     * @returns {object} an observable of `{ v: 1, ids: string[] }`.
+     */
+    function reviewLaterStore(require) {
+      try {
+        const { createSnapshotStore } = require('@deepseek-ai/dsh-client-store')
+        return createSnapshotStore(REVIEW_INIT, { persist: { name: REVIEW_KEY } })
+      } catch {
+        return observable(REVIEW_INIT)
       }
     }
 
@@ -2323,14 +2412,14 @@ window.__ModuleLoader__.load({
       'sessions.collapse': '收起',
       'sessions.loading': '加载中…',
       'search.aria': '会话搜索',
-      'search.placeholder': '搜索会话',
+      'search.placeholder': '搜索标题、ID或工作区',
       'search.loading': '搜索中…',
       'search.clear': '清除搜索',
       'search.none': '没有匹配的会话',
       'search.more': '结果较多，请细化查询',
       'search.failed': '搜索失败：',
-      'search.local': '内容搜索未开启，仅匹配标题与工作区',
-      'search.slow': '内容索引仍在准备，先显示标题与工作区匹配',
+      'search.local': '内容搜索未开启，仅匹配标题、ID与工作区',
+      'search.slow': '内容索引仍在准备，先显示标题、ID与工作区匹配',
       'status.approval': '等待批准',
       'status.planReview': '等待计划确认',
       'status.question': '等待回答',
@@ -2378,6 +2467,7 @@ window.__ModuleLoader__.load({
       'status.unread': '已完成，未读',
       'status.idle': '空闲',
       'mark.pinned': '已置顶',
+      'mark.review': '待回看',
       'time.now': '刚刚',
       'time.minutes': ' 分钟',
       'time.hours': ' 小时',
@@ -2388,6 +2478,8 @@ window.__ModuleLoader__.load({
       'menu.unpin': '取消置顶',
       'menu.rename': '重命名',
       'menu.fork': '分叉会话',
+      'menu.review': '加入待回看',
+      'menu.unreview': '移出待回看',
       'menu.archive': '归档会话',
       'menu.unarchive': '取消归档',
       'menu.moveUp': '上移',
@@ -2442,6 +2534,9 @@ window.__ModuleLoader__.load({
       'empty.none': '暂无会话',
       'view.priority': '优先级视图',
       'view.priorityExit': '退出优先级视图',
+      'view.review': '待回看 {n}',
+      'view.reviewExit': '退出待回看',
+      'review.empty': '还没有标记待回看的会话',
       'bulk.selected': '已选 {n} 个',
       'bulk.marked': '选中已标记',
       'bulk.none': '清空选择',
@@ -2493,14 +2588,14 @@ window.__ModuleLoader__.load({
       'sessions.collapse': 'Collapse',
       'sessions.loading': 'Loading…',
       'search.aria': 'Session search',
-      'search.placeholder': 'Search sessions',
+      'search.placeholder': 'Search title, ID, or workspace',
       'search.loading': 'Searching…',
       'search.clear': 'Clear search',
       'search.none': 'No matching sessions',
       'search.more': 'More results — refine your query',
       'search.failed': 'Search failed: ',
-      'search.local': 'Content search is off — matching titles and workspaces only',
-      'search.slow': 'Content index is still warming up — showing title and workspace matches first',
+      'search.local': 'Content search is off — matching titles, IDs, and workspaces only',
+      'search.slow': 'Content index is still warming up — showing title, ID, and workspace matches first',
       'status.approval': 'Waiting for approval',
       'status.planReview': 'Waiting for plan review',
       'status.question': 'Waiting for an answer',
@@ -2548,6 +2643,7 @@ window.__ModuleLoader__.load({
       'status.unread': 'Finished, unread',
       'status.idle': 'Idle',
       'mark.pinned': 'Pinned',
+      'mark.review': 'Review later',
       'time.now': 'now',
       'time.minutes': 'm',
       'time.hours': 'h',
@@ -2558,6 +2654,8 @@ window.__ModuleLoader__.load({
       'menu.unpin': 'Unpin session',
       'menu.rename': 'Rename',
       'menu.fork': 'Fork session',
+      'menu.review': 'Review later',
+      'menu.unreview': 'Remove from review later',
       'menu.archive': 'Archive session',
       'menu.unarchive': 'Unarchive session',
       'menu.moveUp': 'Move up',
@@ -2612,6 +2710,9 @@ window.__ModuleLoader__.load({
       'empty.none': 'No sessions',
       'view.priority': 'Priority view',
       'view.priorityExit': 'Leave priority view',
+      'view.review': 'Review later ({n})',
+      'view.reviewExit': 'Leave review later',
+      'review.empty': 'No sessions marked for review later',
       'bulk.selected': '{n} selected',
       'bulk.marked': 'Select labelled',
       'bulk.none': 'Clear selection',
@@ -2757,6 +2858,7 @@ window.__ModuleLoader__.load({
     .dsm-priority[data-level="p2"]{background:color-mix(in srgb,currentColor 45%,transparent)}
     .dsm-priority[data-level="p3"]{background:color-mix(in srgb,currentColor 22%,transparent)}
     .dsm-priority[data-level="p4"]{color:var(--dsw-alias-label-secondary);background:color-mix(in srgb,currentColor 10%,transparent)}
+    .dsm-review{flex:none;display:inline-flex;align-items:center;justify-content:center;width:16px;height:20px;margin-left:4px;color:var(--dsw-alias-state-business-primary)}
     /* The priority view is an editing mode: a bulk bar above the list, a checkbox in
      * each row, and the same rows grouped by level. */
     .dsm-head-action[data-active="true"]{color:var(--dsw-alias-state-business-primary)}
@@ -3188,7 +3290,7 @@ window.__ModuleLoader__.load({
      * @returns {object} the row.
      */
     function SessionRow({
-      sessionId, summary, status, accountId, accountOrder, currentId, archived, pinned,
+      sessionId, summary, status, accountId, accountOrder, currentId, archived, pinned, reviewLater = false,
       t, dragging = false, dropHalf = null, onDragStart, onDragOverRow, onDragEnd, onOpen, onSelectAction, onMove,
       workspaceLabel, workspaceHint, snippet, titleMatch, canReorder = false, priority, flat = false,
       pinnedSection = false, selectable = false, selected = false, onToggleSelect, toggleLabel,
@@ -3204,6 +3306,7 @@ window.__ModuleLoader__.load({
           { id: pinned ? 'unpin' : 'pin', label: pinned ? t('menu.unpin') : t('menu.pin') },
           { id: 'rename', label: t('menu.rename') },
           { id: 'fork', label: t('menu.fork') },
+          { id: reviewLater ? 'unreview' : 'review', label: reviewLater ? t('menu.unreview') : t('menu.review') },
           { id: archived ? 'unarchive' : 'archive', label: archived ? t('menu.unarchive') : t('menu.archive') },
         ]
         if (folderOptions !== undefined) {
@@ -3252,7 +3355,7 @@ window.__ModuleLoader__.load({
         }
         items.push({ id: 'priority:none', label: t('priority.none') })
         return items
-      }, [archived, folderOptions, pinned, summary?.cwd, t])
+      }, [archived, folderOptions, pinned, reviewLater, summary?.cwd, t])
 
       const title = String(summary?.displayTitle || summary?.title || sessionId)
       const drop = dropHalf
@@ -3278,6 +3381,10 @@ window.__ModuleLoader__.load({
       const pinnedNode = pinned && !archived && !pinnedSection
         ? h('span', { className: 'dsm-pin', role: 'img', 'aria-label': t('mark.pinned'), title: t('mark.pinned') },
           h(IconPinFillRegular, { size: 14 }))
+        : null
+      const reviewNode = reviewLater
+        ? h('span', { className: 'dsm-review', role: 'img', 'aria-label': t('mark.review'), title: t('mark.review') },
+          h(IconCheckCircleOutlineRegular, { size: 14 }))
         : null
       const priorityNode = priority === undefined || groupedByPriority ? null : h('span', {
         className: 'dsm-priority',
@@ -3444,9 +3551,9 @@ window.__ModuleLoader__.load({
       // every row would only cost the title its width.
       ...(stacked
         ? [h('span', { className: 'dsm-stack' },
-          h('span', { className: 'dsm-stack-main' }, titleNode, pinnedNode, priorityNode, subsNode),
+          h('span', { className: 'dsm-stack-main' }, titleNode, reviewNode, pinnedNode, priorityNode, subsNode),
           hasSub ? h('span', { className: 'dsm-stack-sub' }, snippetNode, workspaceNode) : null)]
-        : [titleNode, workspaceNode, snippetNode, pinnedNode, priorityNode, subsNode]),
+        : [titleNode, workspaceNode, snippetNode, reviewNode, pinnedNode, priorityNode, subsNode]),
       h(TimeCell, { status, updatedAt: summary?.updatedAt, t }),
       h(Menu, {
         open: menuOpen,
@@ -4282,7 +4389,7 @@ window.__ModuleLoader__.load({
         open, startSession, pinSession, unpinSession, archiveSession, unarchiveSession,
         renameSession, forkSession, insertSessionBefore, insertWorkspaceBefore, copyText,
         pickDirectory, createWorkspace, searchSessions, searchResultLimit, useNotice, clearNotice,
-        setPriority, setPriorities, priorityStore, folderStore, folderActions, watchRows,
+        setPriority, setPriorities, priorityStore, folderStore, folderActions, watchRows, reviewStore, setReviewLater,
         autoArchiveStore, setAutoArchive, archiveMany, setTakeover, reportNotice, pinSessionAsync, unpinSessionAsync,
       } = props
 
@@ -4296,6 +4403,9 @@ window.__ModuleLoader__.load({
       // Priority labels are the plugin's own state; the region subscribes to the
       // store React itself rather than asking the Host to synthesize another hook.
       const priorities = useSyncExternalStore(priorityStore.subscribe, priorityStore.getSnapshot)
+      const reviewSnapshot = useSyncExternalStore(reviewStore.subscribe, reviewStore.getSnapshot)
+      const reviewRead = useMemo(() => readReviewState(reviewSnapshot), [reviewSnapshot])
+      const reviewIds = useMemo(() => new Set(reviewRead.state.ids), [reviewRead])
       const autoArchiveSnapshot = useSyncExternalStore(autoArchiveStore.subscribe, autoArchiveStore.getSnapshot)
       const autoArchiveRead = useMemo(() => readAutoArchive(autoArchiveSnapshot), [autoArchiveSnapshot])
       const folderSnapshot = useSyncExternalStore(folderStore.subscribe, folderStore.getSnapshot)
@@ -4322,6 +4432,9 @@ window.__ModuleLoader__.load({
       // The attention view is a flat “what is waiting on me” list: waiting for
       // input or finished-but-unread, most recently active first.
       const [attentionOnly, setAttentionOnly] = useState(false)
+      // Review-later is a durable plugin-owned queue, separate from transient
+      // runtime attention and the priority labels.
+      const [reviewView, setReviewView] = useState(false)
       // Bulk selection is scoped to one workspace: a transfer target is a folder
       // of that workspace, so selecting across workspaces could not name one.
       const [bulk, setBulk] = useState(null)
@@ -4765,10 +4878,11 @@ window.__ModuleLoader__.load({
         if (action === 'pin') { void pinSession(sessionId); return }
         if (action === 'unpin') { void unpinSession(sessionId); return }
         if (action === 'fork') { void forkSession(sessionId); return }
+        if (action === 'review' || action === 'unreview') { setReviewLater(sessionId, action === 'review'); return }
         if (action === 'archive') { void archiveSession(sessionId); return }
         if (action === 'unarchive') { void unarchiveSession(sessionId); return }
       }, [archiveSession, byId, copyText, folderActions, folderEntries, folderReadonly, forkSession, move,
-        pinSession, setPriority, unpinSession, unarchiveSession, workspaceMembers, workspaceOf, workspaceReady])
+        pinSession, setPriority, setReviewLater, unpinSession, unarchiveSession, workspaceMembers, workspaceOf, workspaceReady])
 
       const startBulk = useCallback((workspaceId) => {
         setPriorityView(false)
@@ -4923,6 +5037,7 @@ window.__ModuleLoader__.load({
           currentId,
           archived: archivedSet.has(sessionId),
           pinned: pinnedSet.has(sessionId),
+          reviewLater: reviewIds.has(sessionId),
           t,
           dragging: drag?.sessionId === sessionId,
           dropHalf: dropTarget?.sessionId === sessionId ? dropTarget.half : null,
@@ -4961,7 +5076,7 @@ window.__ModuleLoader__.load({
       // `priorities` belongs here: without it the memoised renderer kept writing the
       // labels it saw when it was created, so a new P1–P4 choice only showed up after
       // something else rebuilt the rows.
-      }, [archivedSet, bulk, byId, currentId, drag, dropTarget, folderOptionsCache, handleAssignFolder, modelIndex, registerRow, subagentIndex,
+      }, [archivedSet, bulk, byId, currentId, drag, dropTarget, folderOptionsCache, handleAssignFolder, modelIndex, registerRow, reviewIds, subagentIndex,
         handleDragEnd, handleDragOverMulti, handleDragOverRow, handleFolderOver, handleToggleSelect, move, open,
         pinnedSet, priorities, selectAction, statusCache, statusOfId, t, workspaceLabelBySession, workspaceOf])
 
@@ -4974,6 +5089,10 @@ window.__ModuleLoader__.load({
         for (const group of tree.groups) for (const id of group.sessions) push(id)
         return ids
       }, [pinnedOrder, tree])
+      const reviewSessions = useMemo(
+        () => orderedIds.filter(id => reviewIds.has(id)),
+        [orderedIds, reviewIds],
+      )
       const priorityLevels = useMemo(() => {
         const buckets = PRIORITY.map(level => ({ level, label: t(`priority.${level}`), ids: [] }))
         const unmarked = []
@@ -5016,6 +5135,7 @@ window.__ModuleLoader__.load({
         element.scrollIntoView?.({ block: 'nearest' })
       })
       const markedCount = priorityLevels.buckets.reduce((total, bucket) => total + bucket.ids.length, 0)
+      const reviewedCount = reviewSessions.length
       const toggleSelected = useCallback((sessionId) => {
         setSelected((current) => {
           const next = new Set(current)
@@ -5033,6 +5153,10 @@ window.__ModuleLoader__.load({
         if (!wide) return ids
         if (searching) {
           for (const node of results.nodes) ids.push(node.id)
+          return ids
+        }
+        if (reviewView) {
+          ids.push(...reviewSessions)
           return ids
         }
         if (priorityView) {
@@ -5063,7 +5187,7 @@ window.__ModuleLoader__.load({
           ids.push(...pageRows(group.sessions, limit, required).visible)
         }
         return ids
-      }, [attention, collapsed, currentId, folderCollapsed, folderViews, levelCollapsed, pages, pinnedCollapsed, pinnedOrder, priorityLevels, priorityView, projectsCollapsed, results, searching, tree, wide])
+      }, [attention, collapsed, currentId, folderCollapsed, folderViews, levelCollapsed, pages, pinnedCollapsed, pinnedOrder, priorityLevels, priorityView, projectsCollapsed, results, reviewSessions, reviewView, searching, tree, wide])
 
       // The key rather than the array: `children` is rebuilt with every snapshot,
       // so depending on the array would re-open every stream on every job tick.
@@ -5091,6 +5215,7 @@ window.__ModuleLoader__.load({
         setSelected(new Set())
       }, [])
       const priorityRow = (sessionId, options) => renderRow(sessionId, '', [], { flat: true, ...options })
+      const reviewRow = sessionId => renderRow(sessionId, '', [], { flat: true })
 
       // The body of a workspace that has folders: one collapsible section per
       // folder, then Unfiled when it still has rows. There is no chip row; the
@@ -5227,7 +5352,7 @@ window.__ModuleLoader__.load({
           h('button', { type: 'button', className: 'dsm-section-header', onClick: expandSidebar, 'aria-label': t('section.workspaces') }, h(IconChevronRightOutlineRegular, { size: 12 })))
       }
 
-      const viewKey = searching ? 'search' : attentionOnly ? 'attention' : priorityView ? 'priority' : 'tree'
+      const viewKey = searching ? 'search' : attentionOnly ? 'attention' : reviewView ? 'review' : priorityView ? 'priority' : 'tree'
       const bodyRef = useRef(null)
       useEffect(() => {
         const host = bodyRef.current
@@ -5263,9 +5388,22 @@ window.__ModuleLoader__.load({
             title: attentionOnly ? t('attention.exit') : t('attention.show', { n: needsAttention.length }),
             'aria-label': attentionOnly ? t('attention.exit') : t('attention.show', { n: needsAttention.length }),
             'aria-pressed': String(attentionOnly),
-            onClick: () => setAttentionOnly(value => !value),
+            onClick: () => { setAttentionOnly(value => !value); setReviewView(false); setPriorityView(false) },
           }, h(IconQueueOutlineRegular, { size: 16 }),
           h('span', { className: 'dsm-attn-badge', 'aria-hidden': 'true' }, String(needsAttention.length))),
+          reviewedCount === 0 && !reviewView ? null : h('button', {
+            type: 'button',
+            className: 'dsm-head-action',
+            'data-active': reviewView ? 'true' : undefined,
+            title: reviewView ? t('view.reviewExit') : t('view.review', { n: reviewedCount }),
+            'aria-label': reviewView ? t('view.reviewExit') : t('view.review', { n: reviewedCount }),
+            'aria-pressed': String(reviewView),
+            onClick: () => {
+              if (reviewView) setReviewView(false)
+              else { setReviewView(true); setAttentionOnly(false); setPriorityView(false) }
+            },
+          }, h(IconCheckCircleOutlineRegular, { size: 16 }),
+          h('span', { className: 'dsm-attn-badge', 'aria-hidden': 'true' }, String(reviewedCount))),
           searchOpen ? null : h('button', {
             type: 'button',
             className: 'dsm-head-action',
@@ -5280,7 +5418,7 @@ window.__ModuleLoader__.load({
             title: priorityView ? t('view.priorityExit') : t('view.priority'),
             'aria-label': priorityView ? t('view.priorityExit') : t('view.priority'),
             'aria-pressed': String(priorityView),
-            onClick: () => { if (priorityView) leavePriorityView(); else setPriorityView(true) },
+            onClick: () => { if (priorityView) leavePriorityView(); else { setPriorityView(true); setReviewView(false); setAttentionOnly(false) } },
           }, h('span', { className: 'dsm-pbadge', 'aria-hidden': 'true' }, 'P')),
           searchOpen ? h('button', {
             type: 'button',
@@ -5471,6 +5609,7 @@ window.__ModuleLoader__.load({
                 currentId,
                 archived: archivedSet.has(node.id),
                 pinned: pinnedSet.has(node.id),
+                reviewLater: reviewIds.has(node.id),
                 t,
                 drag: null,
                 dropTarget: null,
@@ -5490,7 +5629,7 @@ window.__ModuleLoader__.load({
             }),
             results.hasMore ? h('div', { className: 'dsm-search-meta' }, t('search.more')) : null,
           ) : null,
-          // --- priority view: one fold per level, then the unmarked rows ----------
+          // --- review-later view: durable plugin marks, newest active first ------
           searching ? null : attentionOnly ? h('div', { className: 'dsm-list' },
             needsAttention.length === 0 ? h('div', { className: 'dsm-empty' }, t('attention.none')) : null,
             needsAttention.map((sessionId) => {
@@ -5505,6 +5644,7 @@ window.__ModuleLoader__.load({
                 currentId,
                 archived: archivedSet.has(sessionId),
                 pinned: pinnedSet.has(sessionId),
+                reviewLater: reviewIds.has(sessionId),
                 t,
                 drag: null,
                 dropTarget: null,
@@ -5519,6 +5659,9 @@ window.__ModuleLoader__.load({
                 flat: true,
               })
             }),
+          ) : reviewView ? h('div', { className: 'dsm-list' },
+            reviewSessions.length === 0 ? h('div', { className: 'dsm-empty' }, t('review.empty')) : null,
+            reviewSessions.map(reviewRow),
           ) : priorityView ? h('div', { className: 'dsm-levels' },
             markedCount === 0 && priorityLevels.unmarked.length === 0
               ? h('div', { className: 'dsm-empty' }, t('priority.empty'))
@@ -5564,7 +5707,7 @@ window.__ModuleLoader__.load({
               heading: true,
             }),
           ) : null,
-          searching ? null : priorityView ? null : pinnedOrder.length > 0 ? h(Section, {
+          searching ? null : reviewView ? null : priorityView ? null : pinnedOrder.length > 0 ? h(Section, {
             sectionKey: '__pinned__',
             label: t('section.pinned'),
             count: pinnedOrder.length,
@@ -5578,7 +5721,7 @@ window.__ModuleLoader__.load({
             folder: false,
             heading: true,
           }) : null,
-          searching || priorityView ? null : workspaceReady ? (tree.groups.length === 0
+          searching || reviewView || priorityView ? null : workspaceReady ? (tree.groups.length === 0
             ? h('div', { className: 'dsm-empty' },
               h('div', null, t('empty.none')),
               h('button', {
@@ -5592,7 +5735,7 @@ window.__ModuleLoader__.load({
           // The project block is one fold around every workspace group, so the two
           // sections read the same way and each keeps its header on screen while it
           // scrolls (Codex's session list does the same).
-          searching || priorityView ? null : h('div', { className: 'dsm-project' },
+          searching || reviewView || priorityView ? null : h('div', { className: 'dsm-project' },
             h('div', { className: 'dsm-project-header', role: 'heading', 'aria-level': 2 },
               h('button', {
                 type: 'button',
@@ -5751,6 +5894,7 @@ window.__ModuleLoader__.load({
       })()
 
       const priorities = priorityStore(require)
+      const reviewLater = reviewLaterStore(require)
       const folders = folderStore(require)
       const autoArchive = autoArchiveStore(require)
       const takeover = takeoverStore(require)
@@ -5940,6 +6084,7 @@ window.__ModuleLoader__.load({
             clearNotice: () => noticeSource.set(null),
             // The stores themselves ride the face so the region can subscribe on its own.
             priorityStore: priorities,
+            reviewStore: reviewLater,
             folderStore: folders,
             folderActions,
             // Priority labels are plugin-owned state, so the write lives beside the
@@ -5960,6 +6105,12 @@ window.__ModuleLoader__.load({
               if (level === undefined) delete next[sessionId]
               else next[sessionId] = level
               priorities.set(next)
+            },
+            setReviewLater: (sessionId, marked) => {
+              const read = readReviewState(reviewLater.getSnapshot())
+              if (read.mode === 'readonly') return
+              const next = setReviewLater(read.state, sessionId, marked)
+              if (next !== read.state) reviewLater.set(next)
             },
             hooks: { notice: noticeSource, jobs: jobsSource },
           }),

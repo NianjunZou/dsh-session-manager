@@ -52,8 +52,9 @@ session ordering, and a layered status indicator.
   不写磁盘、不改宿主顺序；数据存插件本地键 `dsh-plugin:dsh-session-manager:folders`（版本化 schema），
   停用插件后原生列表完整，重新启用即恢复。详细限制见 [`docs/USAGE.md`](docs/USAGE.md#虚拟子目录020)。
 - **搜索降级 + 增强（0.3.0）**：宿主内容索引默认关闭（`openAt: 'never'`）时不再把
-  `SESSIONS_QUERY_SEARCH_DISABLED` 当错误刷屏，而是识别一次后静默回落到标题 / 工作区匹配，
+  `SESSIONS_QUERY_SEARCH_DISABLED` 当错误刷屏，而是识别一次后静默回落到标题 / ID / 工作区匹配，
   并显示中性提示；本地匹配支持多关键词 AND、全角/大小写归一、标题命中高亮。
+ - **待回看队列（0.4.0）**：行菜单可把会话加入或移出待回看，标记写入插件命名空间并跨重启保留；头部入口带数量，进入后按当前归档筛选只列已标记会话。
 - **「需要处理」视图（0.3.0）**：头部队列按钮带计数，只列「等待输入」与「已完成未读」。
 - **归档闭环（0.3.0）**：优先级视图批量归档；视图菜单可设 7 / 30 / 90 天未活动**自动归档**
   （只归档、可恢复，跳过置顶 / 运行中 / 当前 / 子会话）。**本插件不做删除。**
@@ -142,7 +143,7 @@ peer 范围 `>=0.2.0-alpha.0 <0.3.0-0` 按 DSH 运行时的 `includePrerelease` 
 
 从 npm 安装：`dsh plugin --profile <profile> add @pianner/dsh-session-manager`，并在 `dsh.profile.bundles` 中加入 `@pianner/dsh-session-manager`，重启 DSH。也可 clone 本仓库（或使用 `.tgz`）做本地开发安装。完整步骤见 [`docs/DEPLOY.md`](docs/DEPLOY.md)。
 
-本仓库当前版本是 **0.3.0**（已发布到 npm，`latest` 指向 0.3.0）。发布清单见
+本仓库源码版本是 **0.4.0**。发布清单见
 [`docs/DEPLOY.md`](docs/DEPLOY.md)，验收记录见 [`docs/ACCEPTANCE-0.2.0.md`](docs/ACCEPTANCE-0.2.0.md)。
 
 ## 开发与验证

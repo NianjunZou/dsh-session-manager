@@ -1151,14 +1151,14 @@ test('the row menu exposes pin, rename, fork, archive, move and copy rows', () =
     .filter(item => item.id && item.type !== 'separator')
     .map(item => item.id))
   assert.deepEqual(actions(rowMenu),
-    ['pin', 'rename', 'fork', 'archive', 'folder', 'moveUp', 'moveDown', 'copyId', 'copyCwd',
+    ['pin', 'rename', 'fork', 'review', 'archive', 'folder', 'moveUp', 'moveDown', 'copyId', 'copyCwd',
       'priority-label', 'priority:p1', 'priority:p2', 'priority:p3', 'priority:p4', 'priority:none'])
   assert.deepEqual(plain(rowMenu.props.items.filter(item => item.type === 'separator').map(item => item.id)),
     ['sep-folder', 'sep-move', 'sep-copy', 'sep-priority'])
   // Copying the working directory is offered only when the host summary has one.
   const noCwd = menuOfRow(tree, 'w1-b')
   assert.deepEqual(actions(noCwd),
-    ['pin', 'rename', 'fork', 'archive', 'folder', 'moveUp', 'moveDown', 'copyId',
+    ['pin', 'rename', 'fork', 'review', 'archive', 'folder', 'moveUp', 'moveDown', 'copyId',
       'priority-label', 'priority:p1', 'priority:p2', 'priority:p3', 'priority:p4', 'priority:none'])
 })
 
@@ -1172,6 +1172,26 @@ test('a menu selection routes to the host service', async () => {
   await new Promise(resolve => setImmediate(resolve))
   assert.deepEqual(applied.calls.filter(call => call[0] === 'pinSession'), [['pinSession', 'w1-a']])
   assert.deepEqual(moves(applied.calls), [['insertSessionBefore', 'w1', 'w1-a', 'w1-c']])
+})
+
+test('review-later marks persist in the plugin store and filter the region', () => {
+  const applied = applyPlugin()
+  const region = renderRegion(applied)
+  const menu = menuOfRow(region.tree, 'w1-a')
+  menu.props.onSelect('review')
+  assert.deepEqual(plain(applied.injected.reviewStore.getSnapshot()), { v: 1, ids: ['w1-a'] })
+  const marked = region.render().tree
+  assert.equal(nodesWithClassToken(marked, 'dsm-review').length, 1)
+  let toggle = null
+  walk(marked, node => {
+    if (node.props?.['aria-label']?.startsWith('view.review:')) toggle = node
+  })
+  assert.ok(toggle, 'the review-later view has a header toggle')
+  toggle.props.onClick()
+  const filtered = region.render().tree
+  assert.deepEqual(plain(rowsOf(filtered).map(row => row.props['data-dsm-session'])), ['w1-a'])
+  menuOfRow(filtered, 'w1-a').props.onSelect('unreview')
+  assert.deepEqual(plain(applied.injected.reviewStore.getSnapshot()), { v: 1, ids: [] })
 })
 
 test('the archive filter shows, hides and isolates archived sessions', () => {
