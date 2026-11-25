@@ -55,11 +55,19 @@ session order are always read from and written through host services. See
 - **Two folding sections with sticky headers** ("pinned" and "project sessions", the latter folds
   every workspace group at once). Section bands, directory rows and session rows are three
   visually distinct levels; rows hanging straight off a heading keep a shallow indent, matching
-  Codex.
+  Codex. The default keeps exactly those metrics; the plugin page for
+  `@pianner/dsh-session-manager` configures the hierarchy indent (minimal / compact / standard /
+  roomy / expansive; the session row starts at 16 / 24 / 32 / 40 / 48px), row spacing
+  (0 / 2 / 4px), and the default rows per block (5 / 8 / 12), and its Reset restores
+  the shipped values. All three are Host Config fields and apply on save without a restart; a
+  waiting or unread session still raises its block past the page size. Preferences live in the
+  host settings document, not in a second plugin store, and no session, order, pin or archive
+  data is touched.
 - **Session search** (local title/workspace match merged with the host message index), paging
   ("show N more / collapse", attention rows always visible), view options (manual/recent order,
   hide/show/archived-only), add-workspace (`uiWorkspace.pickDirectory` + `workspaces.create`),
-  pin/unpin, rename, fork, archive/unarchive, copy session ID / working directory.
+  pin/unpin, rename, fork, archive/unarchive, copy session ID / working directory / workspace path,
+  plus Show in Finder (or the platform file manager) when the host reports a desktop reveal capability.
 - All icons come from the official `dsh-client-ui-primitives` set; typography follows the shipped
   session rows (32px rows, 14px/20px titles, 10px/16px time).
 

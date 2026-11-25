@@ -162,7 +162,10 @@ function loadBundle() {
       // components returning null: the lane needs their props to stay visible
       // in the rendered tree (which dot state, which menu rows).
       const marker = name => props => ({ type: `stub-${name}`, props: props || {}, children: [] })
-      const base = { StateDot: marker('statedot'), Menu: marker('menu'), Modal: marker('modal') }
+      const base = {
+        StateDot: marker('statedot'), Menu: marker('menu'), Modal: marker('modal'),
+        SettingsForm: marker('settings-form'),
+      }
       // Every `Icon*` export is one marker component, so the lane can tell a
       // real icon seat from a text glyph.
       return new Proxy(base, {
@@ -203,7 +206,7 @@ function fixtures() {
 }
 
 /** Build a fake client context and apply the plugin to it. */
-function applyPlugin({ withJobs = true } = {}) {
+function applyPlugin({ withJobs = true, configForms = undefined, remote = undefined } = {}) {
   const { exports, react, styleEl, documentListeners, windowListeners, clipboardWrites } = loadBundle()
   const calls = []
   const dictionaries = {}
@@ -233,7 +236,24 @@ function applyPlugin({ withJobs = true } = {}) {
   }
   const ctx = {
     effect(factory, label) { effects.push({ label, dispose: factory() }) },
-    get: name => (name === 'jobs' ? (withJobs ? jobsService : undefined) : undefined),
+    get: name => (name === 'jobs' ? (withJobs ? jobsService : undefined) : name === 'configForms' ? configForms : name === 'remote' ? remote : undefined),
+    inject(names, callback) {
+      calls.push(['inject', names])
+      if (names.includes('configForms') && configForms !== undefined) {
+        callback({
+          get: name => (name === 'configForms' ? configForms : undefined),
+          effect: (factory, label) => ctx.effect(factory, label),
+          slots: ctx.slots,
+        })
+      }
+      if (names.includes('remote.session') && remote !== undefined) {
+        callback({
+          get: name => (name === 'remote' ? remote : undefined),
+          effect: (factory, label) => ctx.effect(factory, label),
+          slots: ctx.slots,
+        })
+      }
+    },
     locale: {
       register: (ns, dicts) => { dictionaries[ns] = dicts; calls.push(['locale.register', ns, Object.keys(dicts)]); return () => {} },
       // The host half binds the namespace for its own notices; the fake
@@ -438,7 +458,7 @@ test('the injected face reaches the host services with host identities', async (
   // The guarded actions settle on microtasks, so the lane compares the set
   // rather than one interleaving.
   const actions = applied.calls
-    .filter(call => call[0] !== 'slots.inject' && call[0] !== 'locale.register')
+    .filter(call => call[0] !== 'slots.inject' && call[0] !== 'locale.register' && call[0] !== 'inject')
     .map(call => JSON.stringify(call))
     .sort()
   assert.deepEqual(actions, [
@@ -834,6 +854,197 @@ test('the view-options menu is controlled by its anchor', () => {
   assert.deepEqual(plain(picked.props.selectedIds), ['orderUpdated', 'archivedDefault', 'autoOff'])
 })
 
+/** A fake shared settings form: one accepted Config plus one revision-fenced write. */
+function configScope(initial = { indent: 'standard', density: 'standard', pageSize: 5 }) {
+  const writes = []
+  let snapshot = {
+    status: 'ready',
+    value: initial,
+    base: initial,
+    user: {},
+    writable: true,
+    revision: 1,
+  }
+  const listeners = new Set()
+  const publish = () => { for (const listener of listeners) listener() }
+  return {
+    writes,
+    getSnapshot: () => snapshot,
+    subscribe(listener) {
+      listeners.add(listener)
+      return () => { listeners.delete(listener) }
+    },
+    mutate(ops, revision) {
+      writes.push([ops, revision])
+      const value = { ...snapshot.value }
+      for (const op of ops) value[op.path[0]] = op.value
+      snapshot = { ...snapshot, value, revision: (revision ?? snapshot.revision) + 1 }
+      publish()
+      return Promise.resolve(true)
+    },
+    set(value, extra = {}) {
+      snapshot = { ...snapshot, value, ...extra }
+      publish()
+    },
+    setWritable(writable) {
+      snapshot = { ...snapshot, writable }
+      publish()
+    },
+  }
+}
+
+/** The settings service face the plugin reads, serving one fake scope. */
+function configFormsOf(scope) {
+  return {
+    get(id) {
+      assert.equal(id, 'dsh-session-manager')
+      return scope
+    },
+  }
+}
+
+test('the left list paints the accepted plugin Config and keeps every row', () => {
+  const scope = configScope({ indent: 'compact', density: 'roamy' })
+  const applied = applyPlugin({ configForms: configFormsOf(scope) })
+  const region = renderRegion(applied)
+  const rootStyle = tree => nodesWithClass(tree, 'dsm-region')[0].props.style
+  // A bad density falls back alone; the accepted indent still applies.
+  assert.equal(rootStyle(region.tree)['--dsm-indent-row'], '24px')
+  assert.equal(rootStyle(region.tree)['--dsm-indent-folder'], '32px')
+  assert.equal(rootStyle(region.tree)['--dsm-indent-flat'], '12px')
+  assert.equal(rootStyle(region.tree)['--dsm-list-gap'], '2px')
+  const before = rowsOf(region.tree).map(row => row.props['data-dsm-session'])
+  // A settings commit reaches the running list without a reload.
+  scope.set({ indent: 'roomy', density: 'compact' })
+  const next = region.render().tree
+  assert.equal(rootStyle(next)['--dsm-indent-row'], '40px')
+  assert.equal(rootStyle(next)['--dsm-list-gap'], '0px')
+  assert.deepEqual(rowsOf(next).map(row => row.props['data-dsm-session']), before)
+
+  // A Host without the settings service still renders the shipped metrics.
+  const bare = renderRegion(applyPlugin())
+  assert.equal(nodesWithClass(bare.tree, 'dsm-region')[0].props.style['--dsm-indent-row'], '32px')
+})
+
+test('the configured page size bounds a workspace block without hiding attention rows', () => {
+  const ids = Array.from({ length: 9 }, (_, index) => `s${index}`)
+  const byId = {}
+  for (const id of ids) {
+    byId[id] = { id, displayTitle: id, running: false, blank: false, retainedBy: { mainView: 0 }, updatedAt: 9 }
+  }
+  const scope = configScope({ indent: 'standard', density: 'standard', pageSize: 8 })
+  const applied = applyPlugin({ configForms: configFormsOf(scope) })
+  const view = renderRegion(applied, {
+    useSessions: selector => selector({ ids, byId, phase: 'ready', projectionsBySession: {} }),
+    useWorkspaces: selector => selector({
+      phase: 'ready',
+      state: 'ready',
+      items: [{ workspaceId: 'w1', title: 'alpha', path: '/tmp/alpha', sessionIds: ids }],
+      pinnedSessionIds: [],
+      archivedSessionIds: [],
+    }),
+    useSessionStatus: selector => selector(new Map()),
+    useJobs: selector => selector({ rows: {} }),
+  })
+  const rendered = rowsOf(view.tree).map(node => node.props['data-dsm-session'])
+  assert.equal(rendered.length, 8, 'the configured page size is the default page')
+  assert.equal(rendered[0], 's0')
+  assert.ok(nodesWithClassToken(view.tree, 'dsm-overflow').length === 1, 'the hidden row offers "show more"')
+  // A waiting row raises the page past the default, even with the smaller
+  // configured page, because attention must never be folded away.
+  const attention = configScope({ indent: 'standard', density: 'standard', pageSize: 5 })
+  const attentionApplied = applyPlugin({ configForms: configFormsOf(attention) })
+  const raised = renderRegion(attentionApplied, {
+    useSessions: selector => selector({ ids, byId, phase: 'ready', projectionsBySession: {} }),
+    useWorkspaces: selector => selector({
+      phase: 'ready',
+      state: 'ready',
+      items: [{ workspaceId: 'w1', title: 'alpha', path: '/tmp/alpha', sessionIds: ids }],
+      pinnedSessionIds: [],
+      archivedSessionIds: [],
+    }),
+    useSessionStatus: selector => selector(new Map([['s5', { pendingInteraction: 'approval' }]])),
+    useJobs: selector => selector({ rows: {} }),
+  })
+  assert.equal(rowsOf(raised.tree).length, 6, 'the page grows to the attention row')
+})
+
+test('the plugin page stages and saves the Host Config in one revision-fenced write', async () => {
+  const scope = configScope()
+  const applied = applyPlugin({ configForms: configFormsOf(scope) })
+  const page = applied.registrations.find(entry => entry.options.name === 'plugins.bundle.config')
+  assert.ok(page, 'the bundle registers its own configuration page')
+  assert.equal(page.options.key, '@pianner/dsh-session-manager')
+  const renderPage = () => applied.react.render(page.Component, { view: 'page' }).tree
+  const formOf = tree => {
+    let found = null
+    walk(tree, node => { if (node.type === 'stub-settings-form') found = node })
+    return found
+  }
+  const radiosOf = tree => {
+    const found = []
+    walk(tree, node => { if (node.props?.type === 'radio') found.push(node) })
+    return found
+  }
+
+  let tree = renderPage()
+  const compact = radiosOf(tree).find(node => node.props.name === 'dsm-config-indent' && node.props.value === 'compact')
+  assert.ok(compact, 'the page offers the compact indent as a radio')
+  assert.equal(compact.props.checked, false)
+  compact.props.onChange()
+  tree = renderPage()
+  const size8 = radiosOf(tree).find(node => node.props.name === 'dsm-config-pageSize' && node.props.value === 8)
+  assert.ok(size8, 'the page offers 8 rows per block')
+  size8.props.onChange()
+  tree = renderPage()
+  const form = formOf(tree)
+  assert.equal(form.props.state.available, true)
+  assert.equal(form.props.state.writable, true)
+  assert.equal(form.props.state.dirty, true)
+  form.props.onSave()
+  await new Promise(resolve => setImmediate(resolve))
+  assert.deepEqual(plain(scope.writes), [[[
+    { op: 'set', path: ['indent'], value: 'compact' },
+    { op: 'set', path: ['pageSize'], value: 8 },
+  ], 1]])
+  assert.equal(scope.getSnapshot().value.indent, 'compact')
+  assert.equal(scope.getSnapshot().value.pageSize, 8)
+  tree = renderPage()
+  assert.equal(formOf(tree).props.state.dirty, false, 'a landed save clears the staged draft')
+
+  // Reset stages the shipped defaults; it still needs the page's own Save.
+  scope.set({ indent: 'roomy', density: 'roomy' })
+  tree = renderPage()
+  const reset = []
+  walk(tree, node => { if (node.props?.className === 'dsm-config-reset') reset.push(node) })
+  assert.equal(reset.length, 1)
+  reset[0].props.onClick()
+  assert.equal(formOf(renderPage()).props.state.dirty, true)
+  formOf(renderPage()).props.onSave()
+  await new Promise(resolve => setImmediate(resolve))
+  assert.deepEqual(plain(scope.writes[1][0]), [
+    { op: 'set', path: ['indent'], value: 'standard' },
+    { op: 'set', path: ['density'], value: 'standard' },
+  ])
+})
+
+test('a read-only settings document disables the controls and never writes', () => {
+  const scope = configScope()
+  scope.setWritable(false)
+  const applied = applyPlugin({ configForms: configFormsOf(scope) })
+  const page = applied.registrations.find(entry => entry.options.name === 'plugins.bundle.config')
+  const tree = applied.react.render(page.Component, { view: 'page' }).tree
+  const radios = []
+  walk(tree, node => { if (node.props?.type === 'radio') radios.push(node) })
+  assert.ok(radios.length > 0)
+  assert.equal(radios.every(node => node.props.disabled === true), true)
+  let form = null
+  walk(tree, node => { if (node.type === 'stub-settings-form') form = node })
+  assert.equal(form.props.state.writable, false)
+  form.props.onSave()
+  assert.deepEqual(scope.writes, [])
+})
+
 test('both fixed sections fold on their own and keep their headers', () => {
   const applied = applyPlugin()
   const region = renderRegion(applied)
@@ -1152,14 +1363,36 @@ test('the row menu exposes pin, rename, fork, archive, move and copy rows', () =
     .map(item => item.id))
   assert.deepEqual(actions(rowMenu),
     ['pin', 'rename', 'fork', 'review', 'archive', 'folder', 'moveUp', 'moveDown', 'copyId', 'copyCwd',
-      'priority-label', 'priority:p1', 'priority:p2', 'priority:p3', 'priority:p4', 'priority:none'])
+      'copyWorkspacePath', 'priority-label', 'priority:p1', 'priority:p2', 'priority:p3', 'priority:p4', 'priority:none'])
   assert.deepEqual(plain(rowMenu.props.items.filter(item => item.type === 'separator').map(item => item.id)),
     ['sep-folder', 'sep-move', 'sep-copy', 'sep-priority'])
   // Copying the working directory is offered only when the host summary has one.
   const noCwd = menuOfRow(tree, 'w1-b')
   assert.deepEqual(actions(noCwd),
     ['pin', 'rename', 'fork', 'review', 'archive', 'folder', 'moveUp', 'moveDown', 'copyId',
-      'priority-label', 'priority:p1', 'priority:p2', 'priority:p3', 'priority:p4', 'priority:none'])
+      'copyWorkspacePath', 'priority-label', 'priority:p1', 'priority:p2', 'priority:p3', 'priority:p4', 'priority:none'])
+})
+
+test('the row menu copies and reveals the workspace path when the host supports it', async () => {
+  const requests = []
+  const remote = {
+    session: {
+      canOpenWorkspacePath: async () => ({ ok: true, value: true }),
+      openWorkspacePath: async (request) => { requests.push(request); return { ok: true, value: { opened: true } } },
+    },
+  }
+  const applied = applyPlugin({ remote })
+  await new Promise(resolve => setImmediate(resolve))
+  const { tree } = renderRegion(applied)
+  const menu = menuOfRow(tree, 'w1-a')
+  assert.ok(menu.props.items.some(item => item.id === 'copyWorkspacePath'))
+  assert.ok(menu.props.items.some(item => item.id === 'revealWorkspace'))
+  menu.props.onSelect('copyWorkspacePath')
+  await new Promise(resolve => setImmediate(resolve))
+  assert.deepEqual(applied.clipboardWrites, ['/tmp/alpha'])
+  menu.props.onSelect('revealWorkspace')
+  await new Promise(resolve => setImmediate(resolve))
+  assert.deepEqual(plain(requests), [{ path: '/tmp/alpha', action: 'reveal' }])
 })
 
 test('a menu selection routes to the host service', async () => {

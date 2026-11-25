@@ -11,6 +11,8 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync, readdirSync } from 'node:fs'
 
+import { Config } from '../src/index.js'
+
 const code = readFileSync(new URL('../client/client.js', import.meta.url), 'utf8')
 const core = readFileSync(new URL('../src/client/core.js', import.meta.url), 'utf8')
 const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'))
@@ -157,14 +159,16 @@ test('reordering is a pointer gesture that never starts a text selection', () =>
   assert.match(code, /gestureDown\('workspace', sectionKey, event/)
   // Three explicit levels: sections at the edge, workspaces one step in,
   // sessions one step further. The host's nesting variable is not used, because
-  // this region owns its tree and its own indent scale.
-  assert.match(code, /\.dsm-row\{[^}]*padding-inline-start:32px/)
+  // this region owns its tree and its own indent scale. The scale is a custom
+  // property with the shipped value as its fallback, so a preference only
+  // changes the variable on the region root.
+  assert.match(code, /\.dsm-row\{[^}]*padding-inline-start:var\(--dsm-indent-row,32px\)/)
   // A row straight under a heading keeps the heading's shallow column.
-  assert.match(code, /\.dsm-row\[data-flat="true"\]\{padding-inline-start:14px\}/)
+  assert.match(code, /\.dsm-row\[data-flat="true"\]\{padding-inline-start:var\(--dsm-indent-flat,14px\)\}/)
   // The pin badge stays for pinned rows elsewhere, but not inside the pinned
   // block, where every row is pinned and the width belongs to the title.
   assert.match(code, /pinned && !archived && !pinnedSection/)
-  assert.match(code, /\.dsm-section-header\{[^}]*padding-inline-start:20px/)
+  assert.match(code, /\.dsm-section-header\{[^}]*padding-inline-start:var\(--dsm-indent-section,20px\)/)
   assert.equal(/--dsh-workspace-indent/.test(code), false)
 })
 
@@ -386,12 +390,12 @@ test('folder tree headers stay light and there is no duplicate chip row', () => 
   assert.equal(code.includes('dsm-folder-new'), false)
   assert.equal(code.includes('IconFolderOpenOutlineRegular'), false)
   assert.match(code, /\.dsm-folder-header\{[^}]*height:28px/)
-  assert.match(code, /\.dsm-folder-header\{[^}]*padding-inline-start:44px/)
+  assert.match(code, /\.dsm-folder-header\{[^}]*padding-inline-start:var\(--dsm-indent-folder,44px\)/)
   // The workspace is the primary heading and the folder is secondary: a
   // child level never outweighs its parent, and its rows sit one step deeper.
   assert.match(code, /\.dsm-section-label\{[^}]*font-weight:600/)
   assert.match(code, /\.dsm-folder-header\{[^}]*font-weight:400/)
-  assert.match(code, /\.dsm-folder-group \.dsm-row\{padding-inline-start:48px\}/)
+  assert.match(code, /\.dsm-folder-group \.dsm-row\{padding-inline-start:var\(--dsm-indent-folder-row,48px\)\}/)
   assert.match(code, /\.dsm-folder-header\{[^}]*font-size:14px/)
   assert.match(code, /\.dsm-folder-row \.dsm-folder-count\{margin-inline-start:6px\}/)
 })
@@ -479,6 +483,41 @@ test('every literal copy key exists in both dictionaries', () => {
     assert.ok(zh.has(key), `zh dictionary is missing ${key}`)
     assert.ok(en.has(key), `en dictionary is missing ${key}`)
   }
+})
+
+test('appearance is edited on the plugin page, not in the view menu', () => {
+  // The bundle's own page is keyed by package name; the form edits the Host
+  // Config through the shared settings service, so no second appearance store
+  // or in-list modal exists.
+  assert.match(code, /const BUNDLE_ID = '@pianner\/dsh-session-manager'/)
+  assert.match(code, /name: 'plugins\.bundle\.config'/)
+  assert.match(code, /key: BUNDLE_ID/)
+  assert.match(code, /ctx\.inject\(\['configForms'\]/)
+  assert.match(code, /scoped\.get\('configForms'\)/)
+  assert.match(code, /SessionManagerConfigPage/)
+  assert.match(code, /SettingsForm/)
+  assert.doesNotMatch(code, /view\.appearance/)
+  assert.doesNotMatch(code, /appearanceStore/)
+  assert.doesNotMatch(code, /dsm-settings-option/)
+})
+
+test('the Host Config declares the volatile display fields', () => {
+  const indent = Config.dict.indent
+  assert.ok(indent, 'indent must be part of the plugin Config')
+  assert.equal(indent.meta.default, 'standard')
+  assert.equal(indent.meta.volatile, true, 'indent must apply without a restart')
+  assert.equal(indent.list.length, 5, 'indent must accept five steps')
+  const density = Config.dict.density
+  assert.ok(density, 'density must be part of the plugin Config')
+  assert.equal(density.meta.default, 'standard')
+  assert.equal(density.meta.volatile, true, 'density must apply without a restart')
+  assert.equal(density.list.length, 3, 'density must accept compact / standard / roomy')
+  const pageSize = Config.dict.pageSize
+  assert.ok(pageSize, 'pageSize must be part of the plugin Config')
+  assert.equal(pageSize.meta.default, 5)
+  assert.equal(pageSize.meta.volatile, true)
+  assert.equal(pageSize.list.length, 3, 'pageSize must accept 5 / 8 / 12')
+  assert.equal(pkg.dependencies['@deepseek-ai/schemastery'], '~3.19.0')
 })
 
 test('host-half notices resolve through the locale service', () => {

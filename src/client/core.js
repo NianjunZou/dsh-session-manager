@@ -1204,6 +1204,10 @@ export function buildFolderViews(input) {
 
 /** Rows a block shows before any session raises its page. */
 export const SESSION_PAGE_BASE = 5
+/** The page-size presets the plugin config accepts. */
+export const PAGE_SIZE_PRESETS = Object.freeze([5, 8, 12])
+/** Shipped page size; also the fallback for a Host that serves no Config. */
+export const PAGE_SIZE_DEFAULT = SESSION_PAGE_BASE
 /** Highest page a session with live attention raises on its own. */
 export const SESSION_PAGE_AUTO_MAX = 50
 /** `session.search` wire bound, in JavaScript UTF-16 code units. */
@@ -1373,6 +1377,25 @@ export function workspaceLabels(workspaces) {
     for (const id of workspace.sessionIds || []) if (!labels.has(id)) labels.set(id, label)
   }
   return labels
+}
+
+/**
+ * Map each session id to its workspace's canonical Host path.
+ *
+ * Only sessions listed by a workspace get an entry; the row menu hides the
+ * copy/reveal actions for an ungrouped session, because there is no one path
+ * to name. A subagent row resolves through its root workspace before reaching
+ * this map in the caller.
+ * @param {readonly object[]} workspaces - `workspaces.list` items.
+ * @returns {Map<string, string>} session id to workspace path.
+ */
+export function workspacePaths(workspaces) {
+  const paths = new Map()
+  for (const workspace of workspaces || []) {
+    if (typeof workspace.path !== 'string' || workspace.path === '') continue
+    for (const id of workspace.sessionIds || []) if (!paths.has(id)) paths.set(id, workspace.path)
+  }
+  return paths
 }
 
 /**
@@ -1720,6 +1743,137 @@ export function readAutoArchive(raw) {
   return { days }
 }
 
+/* ------------------------------------------------------------------ *
+ * Appearance configuration
+ *
+ * These are Host configuration values, not a second store: the Plugin page
+ * edits the plugin row's Config, and the same accepted document reaches the
+ * sidebar. Nothing here writes a session, order or pin.
+ * ------------------------------------------------------------------ */
+
+/**
+ * Shipped defaults, equal to the original metrics. A row without a stored
+ * preference (or an older Host that never served the Config) renders exactly
+ * as it did before the settings existed.
+ */
+export const APPEARANCE_DEFAULT = Object.freeze({ indent: 'standard', density: 'standard' })
+
+/** The allowed value for each preference; the order is the settings UI order. */
+export const APPEARANCE_PRESETS = Object.freeze({
+  // Indent has five steps so the list can be tighter than the old compact
+  // preset without changing what the old value means.
+  indent: Object.freeze(['minimal', 'compact', 'standard', 'roomy', 'expansive']),
+  // Row spacing bottoms out at zero; three steps are enough. Adding 1px/3px
+  // variants would look like choice without a visible difference.
+  density: Object.freeze(['compact', 'standard', 'roomy']),
+})
+
+/**
+ * Hierarchy step per indent preset.
+ *
+ * Every level is expressed as `8 + k * step`, so compact and roomy keep the
+ * shipped relative geometry (session row two steps in, folder three, a nested
+ * row three steps plus 4px) instead of flattening one level into another.
+ */
+const INDENT_STEP = Object.freeze({
+  minimal: 4,
+  compact: 8,
+  standard: 12,
+  roomy: 16,
+  expansive: 20,
+})
+/** Vertical gap between session rows per density preset. */
+const ROW_GAP = Object.freeze({ compact: 0, standard: 2, roomy: 4 })
+
+/**
+ * Normalize one preference value, falling back to the shipped default.
+ * @param {'indent'|'density'} key - preference name.
+ * @param {unknown} value - accepted configuration value.
+ * @returns {string} one of {@link APPEARANCE_PRESETS}[key].
+ */
+function appearanceValue(key, value) {
+  return APPEARANCE_PRESETS[key].includes(value) ? value : 'standard'
+}
+
+/**
+ * Normalize an accepted configuration section into the two preferences the
+ * list renders. Unknown fields and invalid values never reach CSS; a missing
+ * value is the default, not an error.
+ * @param {unknown} value - the Config value (`{ indent, density }`).
+ * @returns {{indent: string, density: string}} normalized preferences.
+ */
+export function appearanceOf(value) {
+  return {
+    indent: appearanceValue('indent', value?.indent),
+    density: appearanceValue('density', value?.density),
+  }
+}
+
+/**
+ * Whether a value carries the shipped appearance defaults.
+ * @param {unknown} value - appearance preferences.
+ * @returns {boolean} true when both appearance preferences are the shipped values.
+ */
+export function isDefaultAppearance(value) {
+  const appearance = appearanceOf(value)
+  return appearance.indent === 'standard' && appearance.density === 'standard'
+}
+
+/**
+ * Normalize the configured page size.
+ *
+ * The Host Config schema restricts this to {@link PAGE_SIZE_PRESETS}; a
+ * missing or unknown value still falls back to the shipped size so a stale
+ * composition cannot make a block vanish or page unboundedly.
+ * @param {unknown} value - the Config value (`{ pageSize }`).
+ * @returns {number} one of {@link PAGE_SIZE_PRESETS}.
+ */
+export function pageSizeOf(value) {
+  return PAGE_SIZE_PRESETS.includes(value?.pageSize) ? value.pageSize : PAGE_SIZE_DEFAULT
+}
+
+/** The complete shipped configuration: appearance plus paging. */
+export const CONFIG_DEFAULT = Object.freeze({
+  ...APPEARANCE_DEFAULT,
+  pageSize: PAGE_SIZE_DEFAULT,
+})
+
+/**
+ * Whether a value equals the shipped configuration (the reset button's
+ * enabled condition).
+ * @param {unknown} value - plugin configuration.
+ * @returns {boolean} true when every preference is the shipped value.
+ */
+export function isDefaultConfig(value) {
+  return isDefaultAppearance(value) && pageSizeOf(value) === PAGE_SIZE_DEFAULT
+}
+
+/**
+ * The CSS custom properties that carry one appearance state.
+ *
+ * Values are inline on the region root rather than written into the
+ * stylesheet, so one stylesheet serves every preset and a stopped plugin
+ * leaves no rule behind. The fallback in every CSS rule is the shipped default,
+ * so a host that never calls this (for example a future read-only schema) still
+ * renders the original metrics.
+ * @param {unknown} state - appearance state.
+ * @returns {Record<string, string>} custom properties for `style`.
+ */
+export function appearanceStyle(state) {
+  const indent = appearanceValue('indent', state?.indent)
+  const density = appearanceValue('density', state?.density)
+  const step = INDENT_STEP[indent]
+  return {
+    '--dsm-indent-section': `${8 + step}px`,
+    '--dsm-indent-row': `${8 + step * 2}px`,
+    '--dsm-indent-folder': `${8 + step * 3}px`,
+    '--dsm-indent-folder-row': `${8 + step * 3 + 4}px`,
+    '--dsm-indent-flat': `${8 + Math.round(step / 2)}px`,
+    '--dsm-indent-overflow': `${8 + step * 3 + 8}px`,
+    '--dsm-list-gap': `${ROW_GAP[density]}px`,
+  }
+}
+
 /**
  * Sessions an auto-archive sweep may archive right now.
  *
@@ -1766,12 +1920,13 @@ export function pageRows(ids, limit, required = 0) {
  * The page size a "show more" click moves to.
  * @param {number} limit - current page size.
  * @param {number} hiddenCount - rows still hidden.
+ * @param {number} [base] - the configured page size, defaulting to the shipped one.
  * @returns {number} the next page size; a large sentinel means "reveal all",
  *   which stays JSON-safe (the host's own spelling is `Infinity`).
  */
-export function nextPageLimit(limit, hiddenCount) {
-  if (hiddenCount <= SESSION_PAGE_BASE) return Number.MAX_SAFE_INTEGER
-  return (Number.isFinite(limit) ? limit : SESSION_PAGE_BASE) + SESSION_PAGE_BASE
+export function nextPageLimit(limit, hiddenCount, base = SESSION_PAGE_BASE) {
+  if (hiddenCount <= base) return Number.MAX_SAFE_INTEGER
+  return (Number.isFinite(limit) ? limit : base) + base
 }
 
 /**

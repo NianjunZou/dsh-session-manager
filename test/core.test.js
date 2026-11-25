@@ -16,6 +16,15 @@ import {
   FOLDER_UNFILED,
   SESSION_PAGE_BASE,
   STATE_DOT,
+  APPEARANCE_DEFAULT,
+  APPEARANCE_PRESETS,
+  PAGE_SIZE_PRESETS,
+  appearanceOf,
+  appearanceStyle,
+  isDefaultAppearance,
+  isDefaultConfig,
+  pageSizeOf,
+  CONFIG_DEFAULT,
   assignSession,
   assignSessions,
   autoArchiveCandidates,
@@ -47,6 +56,7 @@ import {
   matchRanges,
   contentSearchDisabled,
   workspaceLabelOf,
+  workspacePaths,
   workspaceOfSession,
   buildChildren,
   modelSelectionOf,
@@ -840,6 +850,10 @@ test('nextPageLimit steps by one page, or reveals all when only a page is left',
   assert.equal(nextPageLimit(SESSION_PAGE_BASE, 6), 10)
   assert.equal(nextPageLimit(SESSION_PAGE_BASE, 5), Number.MAX_SAFE_INTEGER)
   assert.equal(nextPageLimit(SESSION_PAGE_BASE, 2), Number.MAX_SAFE_INTEGER)
+  // A configured page size is both the step and the "reveal all" threshold.
+  assert.equal(nextPageLimit(8, 20, 8), 16)
+  assert.equal(nextPageLimit(8, 9, 8), 16)
+  assert.equal(nextPageLimit(8, 8, 8), Number.MAX_SAFE_INTEGER)
 })
 
 test('workspaceLabelOf takes the final path segment for either separator', () => {
@@ -1192,3 +1206,97 @@ test('locateSession names the blocks that hide a session', () => {
   assert.deepEqual(locateSession({ sessionId: 'a', groups, priorityLevels, priorityView: true }), { level: 'unmarked' })
   assert.equal(locateSession({ sessionId: 'zz', groups }), undefined)
 })
+
+test('appearance defaults reproduce the shipped indent scale exactly', () => {
+  assert.deepEqual(appearanceOf(APPEARANCE_DEFAULT), { indent: 'standard', density: 'standard' })
+  assert.deepEqual(plainAppearance(appearanceStyle(APPEARANCE_DEFAULT)), {
+    '--dsm-indent-section': '20px',
+    '--dsm-indent-row': '32px',
+    '--dsm-indent-folder': '44px',
+    '--dsm-indent-folder-row': '48px',
+    '--dsm-indent-flat': '14px',
+    '--dsm-indent-overflow': '52px',
+    '--dsm-list-gap': '2px',
+  })
+  assert.equal(isDefaultAppearance(APPEARANCE_DEFAULT), true)
+  assert.deepEqual(plainAppearance(APPEARANCE_PRESETS.indent), ['minimal', 'compact', 'standard', 'roomy', 'expansive'])
+})
+
+test('appearance presets scale every level and keep the hierarchy ordered', () => {
+  const minimal = appearanceStyle({ indent: 'minimal', density: 'compact' })
+  assert.equal(minimal['--dsm-indent-section'], '12px')
+  assert.equal(minimal['--dsm-indent-row'], '16px')
+  assert.equal(minimal['--dsm-indent-folder'], '20px')
+  assert.equal(minimal['--dsm-indent-folder-row'], '24px')
+  assert.equal(minimal['--dsm-indent-flat'], '10px')
+  const expansive = appearanceStyle({ indent: 'expansive', density: 'roomy' })
+  assert.equal(expansive['--dsm-indent-section'], '28px')
+  assert.equal(expansive['--dsm-indent-row'], '48px')
+  assert.equal(expansive['--dsm-indent-folder'], '68px')
+  assert.equal(expansive['--dsm-indent-folder-row'], '72px')
+  assert.equal(expansive['--dsm-indent-flat'], '18px')
+  const compact = appearanceStyle({ indent: 'compact', density: 'compact' })
+  assert.equal(compact['--dsm-indent-section'], '16px')
+  assert.equal(compact['--dsm-indent-row'], '24px')
+  assert.equal(compact['--dsm-indent-folder'], '32px')
+  assert.equal(compact['--dsm-indent-folder-row'], '36px')
+  assert.equal(compact['--dsm-indent-flat'], '12px')
+  assert.equal(compact['--dsm-list-gap'], '0px')
+  const roomy = appearanceStyle({ indent: 'roomy', density: 'roomy' })
+  assert.equal(roomy['--dsm-indent-section'], '24px')
+  assert.equal(roomy['--dsm-indent-row'], '40px')
+  assert.equal(roomy['--dsm-indent-folder'], '56px')
+  assert.equal(roomy['--dsm-indent-folder-row'], '60px')
+  assert.equal(roomy['--dsm-list-gap'], '4px')
+  // Whatever the preset, the nested row stays deeper than the folder header and
+  // the folder header stays deeper than the section header.
+  for (const indent of APPEARANCE_PRESETS.indent) {
+    const style = appearanceStyle({ indent, density: 'standard' })
+    const px = key => Number.parseInt(style[key], 10)
+    assert.ok(px('--dsm-indent-section') < px('--dsm-indent-folder'))
+    assert.ok(px('--dsm-indent-folder') < px('--dsm-indent-folder-row'))
+    assert.ok(px('--dsm-indent-row') > px('--dsm-indent-section'))
+  }
+})
+
+test('page size accepts only the presets and defaults to the shipped size', () => {
+  assert.deepEqual(plainAppearance(PAGE_SIZE_PRESETS), [5, 8, 12])
+  assert.equal(pageSizeOf({ pageSize: 8 }), 8)
+  assert.equal(pageSizeOf({ pageSize: 12 }), 12)
+  assert.equal(pageSizeOf({ pageSize: 7 }), 5)
+  assert.equal(pageSizeOf({}), 5)
+  assert.equal(pageSizeOf(null), 5)
+  assert.deepEqual(CONFIG_DEFAULT, { indent: 'standard', density: 'standard', pageSize: 5 })
+  assert.equal(isDefaultConfig(CONFIG_DEFAULT), true)
+  assert.equal(isDefaultConfig({ indent: 'standard', density: 'standard', pageSize: 8 }), false)
+})
+
+test('appearance accepts only known values and falls back one field at a time', () => {
+  // One bad field falls back alone; the other preference is kept.
+  assert.deepEqual(appearanceOf({ indent: 'roomy', density: 'huge' }), { indent: 'roomy', density: 'standard' })
+  assert.deepEqual(appearanceOf({ indent: 'bogus' }), { indent: 'standard', density: 'standard' })
+  assert.deepEqual(appearanceOf({ density: 'compact' }), { indent: 'standard', density: 'compact' })
+  assert.deepEqual(appearanceOf(null), { indent: 'standard', density: 'standard' })
+  assert.deepEqual(appearanceOf('compact'), { indent: 'standard', density: 'standard' })
+  assert.equal(isDefaultAppearance({ indent: 'standard', density: 'compact' }), false)
+  assert.equal(isDefaultAppearance({ indent: 'standard', density: 'standard' }), true)
+})
+
+test('workspacePaths maps each listed session to its workspace directory', () => {
+  const workspaces = [
+    { workspaceId: 'w1', path: '/tmp/alpha', sessionIds: ['a', 'b'] },
+    { workspaceId: 'w2', path: '/tmp/beta', sessionIds: ['c', 'a'] },
+    { workspaceId: 'w3', path: '', sessionIds: ['d'] },
+  ]
+  const paths = workspacePaths(workspaces)
+  assert.equal(paths.get('a'), '/tmp/alpha')
+  assert.equal(paths.get('b'), '/tmp/alpha')
+  assert.equal(paths.get('c'), '/tmp/beta')
+  assert.equal(paths.has('d'), false)
+  assert.equal(workspacePaths(undefined).size, 0)
+})
+
+/** Strip the prototype so assertions compare own plain values only. */
+function plainAppearance(value) {
+  return JSON.parse(JSON.stringify(value))
+}

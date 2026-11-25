@@ -1218,6 +1218,10 @@ window.__ModuleLoader__.load({
 
     /** Rows a block shows before any session raises its page. */
     const SESSION_PAGE_BASE = 5
+    /** The page-size presets the plugin config accepts. */
+    const PAGE_SIZE_PRESETS = Object.freeze([5, 8, 12])
+    /** Shipped page size; also the fallback for a Host that serves no Config. */
+    const PAGE_SIZE_DEFAULT = SESSION_PAGE_BASE
     /** Highest page a session with live attention raises on its own. */
     const SESSION_PAGE_AUTO_MAX = 50
     /** `session.search` wire bound, in JavaScript UTF-16 code units. */
@@ -1387,6 +1391,25 @@ window.__ModuleLoader__.load({
         for (const id of workspace.sessionIds || []) if (!labels.has(id)) labels.set(id, label)
       }
       return labels
+    }
+
+    /**
+     * Map each session id to its workspace's canonical Host path.
+     *
+     * Only sessions listed by a workspace get an entry; the row menu hides the
+     * copy/reveal actions for an ungrouped session, because there is no one path
+     * to name. A subagent row resolves through its root workspace before reaching
+     * this map in the caller.
+     * @param {readonly object[]} workspaces - `workspaces.list` items.
+     * @returns {Map<string, string>} session id to workspace path.
+     */
+    function workspacePaths(workspaces) {
+      const paths = new Map()
+      for (const workspace of workspaces || []) {
+        if (typeof workspace.path !== 'string' || workspace.path === '') continue
+        for (const id of workspace.sessionIds || []) if (!paths.has(id)) paths.set(id, workspace.path)
+      }
+      return paths
     }
 
     /**
@@ -1734,6 +1757,137 @@ window.__ModuleLoader__.load({
       return { days }
     }
 
+    /* ------------------------------------------------------------------ *
+     * Appearance configuration
+     *
+     * These are Host configuration values, not a second store: the Plugin page
+     * edits the plugin row's Config, and the same accepted document reaches the
+     * sidebar. Nothing here writes a session, order or pin.
+     * ------------------------------------------------------------------ */
+
+    /**
+     * Shipped defaults, equal to the original metrics. A row without a stored
+     * preference (or an older Host that never served the Config) renders exactly
+     * as it did before the settings existed.
+     */
+    const APPEARANCE_DEFAULT = Object.freeze({ indent: 'standard', density: 'standard' })
+
+    /** The allowed value for each preference; the order is the settings UI order. */
+    const APPEARANCE_PRESETS = Object.freeze({
+      // Indent has five steps so the list can be tighter than the old compact
+      // preset without changing what the old value means.
+      indent: Object.freeze(['minimal', 'compact', 'standard', 'roomy', 'expansive']),
+      // Row spacing bottoms out at zero; three steps are enough. Adding 1px/3px
+      // variants would look like choice without a visible difference.
+      density: Object.freeze(['compact', 'standard', 'roomy']),
+    })
+
+    /**
+     * Hierarchy step per indent preset.
+     *
+     * Every level is expressed as `8 + k * step`, so compact and roomy keep the
+     * shipped relative geometry (session row two steps in, folder three, a nested
+     * row three steps plus 4px) instead of flattening one level into another.
+     */
+    const INDENT_STEP = Object.freeze({
+      minimal: 4,
+      compact: 8,
+      standard: 12,
+      roomy: 16,
+      expansive: 20,
+    })
+    /** Vertical gap between session rows per density preset. */
+    const ROW_GAP = Object.freeze({ compact: 0, standard: 2, roomy: 4 })
+
+    /**
+     * Normalize one preference value, falling back to the shipped default.
+     * @param {'indent'|'density'} key - preference name.
+     * @param {unknown} value - accepted configuration value.
+     * @returns {string} one of {@link APPEARANCE_PRESETS}[key].
+     */
+    function appearanceValue(key, value) {
+      return APPEARANCE_PRESETS[key].includes(value) ? value : 'standard'
+    }
+
+    /**
+     * Normalize an accepted configuration section into the two preferences the
+     * list renders. Unknown fields and invalid values never reach CSS; a missing
+     * value is the default, not an error.
+     * @param {unknown} value - the Config value (`{ indent, density }`).
+     * @returns {{indent: string, density: string}} normalized preferences.
+     */
+    function appearanceOf(value) {
+      return {
+        indent: appearanceValue('indent', value?.indent),
+        density: appearanceValue('density', value?.density),
+      }
+    }
+
+    /**
+     * Whether a value carries the shipped appearance defaults.
+     * @param {unknown} value - appearance preferences.
+     * @returns {boolean} true when both appearance preferences are the shipped values.
+     */
+    function isDefaultAppearance(value) {
+      const appearance = appearanceOf(value)
+      return appearance.indent === 'standard' && appearance.density === 'standard'
+    }
+
+    /**
+     * Normalize the configured page size.
+     *
+     * The Host Config schema restricts this to {@link PAGE_SIZE_PRESETS}; a
+     * missing or unknown value still falls back to the shipped size so a stale
+     * composition cannot make a block vanish or page unboundedly.
+     * @param {unknown} value - the Config value (`{ pageSize }`).
+     * @returns {number} one of {@link PAGE_SIZE_PRESETS}.
+     */
+    function pageSizeOf(value) {
+      return PAGE_SIZE_PRESETS.includes(value?.pageSize) ? value.pageSize : PAGE_SIZE_DEFAULT
+    }
+
+    /** The complete shipped configuration: appearance plus paging. */
+    const CONFIG_DEFAULT = Object.freeze({
+      ...APPEARANCE_DEFAULT,
+      pageSize: PAGE_SIZE_DEFAULT,
+    })
+
+    /**
+     * Whether a value equals the shipped configuration (the reset button's
+     * enabled condition).
+     * @param {unknown} value - plugin configuration.
+     * @returns {boolean} true when every preference is the shipped value.
+     */
+    function isDefaultConfig(value) {
+      return isDefaultAppearance(value) && pageSizeOf(value) === PAGE_SIZE_DEFAULT
+    }
+
+    /**
+     * The CSS custom properties that carry one appearance state.
+     *
+     * Values are inline on the region root rather than written into the
+     * stylesheet, so one stylesheet serves every preset and a stopped plugin
+     * leaves no rule behind. The fallback in every CSS rule is the shipped default,
+     * so a host that never calls this (for example a future read-only schema) still
+     * renders the original metrics.
+     * @param {unknown} state - appearance state.
+     * @returns {Record<string, string>} custom properties for `style`.
+     */
+    function appearanceStyle(state) {
+      const indent = appearanceValue('indent', state?.indent)
+      const density = appearanceValue('density', state?.density)
+      const step = INDENT_STEP[indent]
+      return {
+        '--dsm-indent-section': `${8 + step}px`,
+        '--dsm-indent-row': `${8 + step * 2}px`,
+        '--dsm-indent-folder': `${8 + step * 3}px`,
+        '--dsm-indent-folder-row': `${8 + step * 3 + 4}px`,
+        '--dsm-indent-flat': `${8 + Math.round(step / 2)}px`,
+        '--dsm-indent-overflow': `${8 + step * 3 + 8}px`,
+        '--dsm-list-gap': `${ROW_GAP[density]}px`,
+      }
+    }
+
     /**
      * Sessions an auto-archive sweep may archive right now.
      *
@@ -1780,12 +1934,13 @@ window.__ModuleLoader__.load({
      * The page size a "show more" click moves to.
      * @param {number} limit - current page size.
      * @param {number} hiddenCount - rows still hidden.
+     * @param {number} [base] - the configured page size, defaulting to the shipped one.
      * @returns {number} the next page size; a large sentinel means "reveal all",
      *   which stays JSON-safe (the host's own spelling is `Infinity`).
      */
-    function nextPageLimit(limit, hiddenCount) {
-      if (hiddenCount <= SESSION_PAGE_BASE) return Number.MAX_SAFE_INTEGER
-      return (Number.isFinite(limit) ? limit : SESSION_PAGE_BASE) + SESSION_PAGE_BASE
+    function nextPageLimit(limit, hiddenCount, base = SESSION_PAGE_BASE) {
+      if (hiddenCount <= base) return Number.MAX_SAFE_INTEGER
+      return (Number.isFinite(limit) ? limit : base) + base
     }
 
     /**
@@ -1911,7 +2066,7 @@ window.__ModuleLoader__.load({
     const primitives = require('@deepseek-ai/dsh-client-ui-primitives')
 
     const {
-      StateDot, Menu, Modal,
+      StateDot, Menu, Modal, SettingsForm,
       // The shipped icon set: text glyphs read as a different weight and baseline
       // than every other affordance in the shell, which is what makes a region
       // look foreign.
@@ -2110,6 +2265,17 @@ window.__ModuleLoader__.load({
         return observable(AUTO_ARCHIVE_INIT)
       }
     }
+
+    /** Plugin row id whose Host Config the settings form edits. */
+    const CONFIG_ID = 'dsh-session-manager'
+    /** Package name that keys this bundle's page on the Plugins page. */
+    const BUNDLE_ID = '@pianner/dsh-session-manager'
+    /**
+     * One stable snapshot for a Host that serves no settings service. A fresh
+     * object per `getSnapshot()` call makes React's external-store contract spin,
+     * so the fallback is frozen once.
+     */
+    const DEFAULT_APPEARANCE_SNAPSHOT = Object.freeze({ value: APPEARANCE_DEFAULT })
 
     /**
      * Generate a stable folder id. The `f-` prefix keeps folder ids distinct from
@@ -2486,6 +2652,9 @@ window.__ModuleLoader__.load({
       'menu.moveDown': '下移',
       'menu.copyId': '复制 Session ID',
       'menu.copyCwd': '复制工作目录',
+      'menu.copyWorkspacePath': '复制工作区路径',
+      'menu.revealFinder': '在 Finder 中打开',
+      'menu.revealFiles': '在文件管理器中显示',
       'menu.label': '会话操作',
       'view.order': '顺序',
       'view.orderManual': '手动顺序',
@@ -2514,6 +2683,32 @@ window.__ModuleLoader__.load({
       'notice.archiveBulkFailed': '有 {n} 个会话没能归档（可能在运行或已归档）',
       'notice.filed': '已移入「{name}」',
       'view.options': '视图选项',
+      'config.intro': '只调整左侧会话列表的显示密度，不改动会话、顺序、置顶、归档或任何操作。',
+      'config.indent': '层级缩进',
+      'config.indentHint': '工作区与子目录越深，起点越靠右；五档都不改变行的内容。',
+      'config.density': '行间距',
+      'config.densityHint': '相邻会话行之间的垂直间隔。',
+      'config.indent.minimal': '极紧凑',
+      'config.indent.compact': '紧凑',
+      'config.indent.standard': '标准（默认）',
+      'config.indent.roomy': '宽松',
+      'config.indent.expansive': '超宽松',
+      'config.density.compact': '紧凑',
+      'config.density.standard': '标准（默认）',
+      'config.density.roomy': '宽松',
+      'config.pageSize': '每区块默认行数',
+      'config.pageSizeHint': '超过这个行数时显示「展开其余会话」；有等待或未读会话时仍会自动多显示。',
+      'config.pageSize.5': '5 行',
+      'config.pageSize.8': '8 行',
+      'config.pageSize.12': '12 行',
+      'config.reset': '恢复默认',
+      'config.note': '设置保存在宿主设置文档里；保存后立即生效，不需要重启。',
+      'config.loading': '正在读取配置…',
+      'config.unavailable': '宿主当前没有提供这份配置。',
+      'config.readonly': '当前设置文档只读。',
+      'config.save': '保存',
+      'config.saving': '保存中…',
+      'config.saveFailed': '保存未生效，请重试。',
       'dialog.renameTitle': '重命名会话',
       'rename.presetGone': '无法重命名：该会话的 Agent 预设「{preset}」已不在当前 profile 中，宿主无法恢复它。请恢复该预设后再试。',
       'rename.resumeFailed': '无法重命名：宿主恢复该会话失败（详情见下方原文）。',
@@ -2523,6 +2718,7 @@ window.__ModuleLoader__.load({
       'dialog.close': '关闭',
       'notice.sessionActive': '会话仍在运行，请先停止活动再归档。',
       'notice.failed': '会话操作失败：',
+      'notice.revealFailed': '无法打开该工作区目录',
       'notice.pinArchived': '归档会话不能置顶，已跳过：',
       'menu.priority': '优先级标记',
       'priority.none': '清除标记',
@@ -2662,6 +2858,9 @@ window.__ModuleLoader__.load({
       'menu.moveDown': 'Move down',
       'menu.copyId': 'Copy session ID',
       'menu.copyCwd': 'Copy working directory',
+      'menu.copyWorkspacePath': 'Copy workspace path',
+      'menu.revealFinder': 'Show in Finder',
+      'menu.revealFiles': 'Reveal in file manager',
       'menu.label': 'Session actions',
       'view.order': 'Order',
       'view.orderManual': 'Manual order',
@@ -2690,6 +2889,32 @@ window.__ModuleLoader__.load({
       'notice.archiveBulkFailed': '{n} sessions could not be archived (running or already archived)',
       'notice.filed': 'Filed into “{name}”',
       'view.options': 'View options',
+      'config.intro': 'Adjusts display density in the left session list only. Sessions, order, pins, archive and every action stay unchanged.',
+      'config.indent': 'Hierarchy indent',
+      'config.indentHint': 'Deeper workspaces and folders start further right; no option changes a row’s contents.',
+      'config.density': 'Row spacing',
+      'config.densityHint': 'Vertical gap between adjacent session rows.',
+      'config.indent.minimal': 'Minimal',
+      'config.indent.compact': 'Compact',
+      'config.indent.standard': 'Standard (default)',
+      'config.indent.roomy': 'Roomy',
+      'config.indent.expansive': 'Expansive',
+      'config.density.compact': 'Compact',
+      'config.density.standard': 'Standard (default)',
+      'config.density.roomy': 'Roomy',
+      'config.pageSize': 'Rows per block',
+      'config.pageSizeHint': 'Show “show N more” past this many rows; waiting or unread sessions still raise the block automatically.',
+      'config.pageSize.5': '5 rows',
+      'config.pageSize.8': '8 rows',
+      'config.pageSize.12': '12 rows',
+      'config.reset': 'Reset to default',
+      'config.note': 'Saved in the host settings document; applies immediately, no restart needed.',
+      'config.loading': 'Reading configuration…',
+      'config.unavailable': 'The host does not serve this configuration.',
+      'config.readonly': 'This settings document is read-only.',
+      'config.save': 'Save',
+      'config.saving': 'Saving…',
+      'config.saveFailed': 'The save did not apply; try again.',
       'dialog.renameTitle': 'Rename session',
       'rename.presetGone': 'Cannot rename: this session records agent preset “{preset}”, which this profile no longer mounts, so the host cannot resume it. Restore the preset and try again.',
       'rename.resumeFailed': 'Cannot rename: the host failed to resume this session (details below).',
@@ -2699,6 +2924,7 @@ window.__ModuleLoader__.load({
       'dialog.close': 'Close',
       'notice.sessionActive': 'The session is still running; stop its activity before archiving.',
       'notice.failed': 'Session action failed: ',
+      'notice.revealFailed': 'Could not open the workspace directory',
       'notice.pinArchived': 'An archived session cannot be pinned; skipped: ',
       'menu.priority': 'Priority label',
       'priority.none': 'Clear label',
@@ -2777,8 +3003,8 @@ window.__ModuleLoader__.load({
     .dsm-search{display:flex;align-items:center;flex:1;min-width:0}
     .dsm-search-input{box-sizing:border-box;width:100%;min-width:0;padding:0;border:0;background:transparent;color:var(--dsw-alias-label-primary);font:inherit;font-size:13px;line-height:18px;outline:none}
     .dsm-body{flex:1;min-height:0;overflow-y:auto;padding:0 8px 8px}
-    .dsm-list{display:flex;flex-direction:column;gap:2px}
-    .dsm-folder-body{display:flex;flex-direction:column;gap:2px}
+    .dsm-list{display:flex;flex-direction:column;gap:var(--dsm-list-gap,2px)}
+    .dsm-folder-body{display:flex;flex-direction:column;gap:var(--dsm-list-gap,2px)}
     .dsm-folder-count{flex:none;font-size:11px;line-height:16px;color:var(--dsw-alias-label-tertiary);font-variant-numeric:tabular-nums}
     .dsm-folder-mark{flex:none;width:6px;height:6px;border-radius:50%;background:var(--dsw-alias-state-business-primary)}
     /* Blue already means drag/drop and selection in this region; a folder that
@@ -2789,7 +3015,7 @@ window.__ModuleLoader__.load({
     .dsm-folder-group[data-dsm-folder-side='after'] .dsm-folder-row{box-shadow:inset 0 -2px 0 var(--dsw-alias-state-business-primary)}
     .dsm-folder-group[data-dsm-drop='true'] .dsm-folder-row{background:color-mix(in srgb,var(--dsw-alias-state-business-primary) 14%,transparent);border-radius:var(--dsw-radius-sm);outline:1px dashed var(--dsw-alias-state-business-primary);outline-offset:-1px}
     .dsm-folder-row{display:flex;align-items:center;height:28px;padding:0 4px}
-    .dsm-folder-header{display:flex;align-items:center;flex:1;min-width:0;height:28px;padding:0 8px;padding-inline-start:44px;border:0;border-radius:var(--dsw-radius-sm);background:transparent;color:var(--dsw-alias-label-secondary);font:inherit;font-size:14px;line-height:20px;font-weight:400;text-align:left;cursor:pointer}
+    .dsm-folder-header{display:flex;align-items:center;flex:1;min-width:0;height:28px;padding:0 8px;padding-inline-start:var(--dsm-indent-folder,44px);border:0;border-radius:var(--dsw-radius-sm);background:transparent;color:var(--dsw-alias-label-secondary);font:inherit;font-size:14px;line-height:20px;font-weight:400;text-align:left;cursor:pointer}
     .dsm-folder-header:hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-secondary)}
     .dsm-folder-header:focus-visible{outline:2px solid var(--dsw-alias-focus-ring);outline-offset:-2px}
     .dsm-folder-label{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -2800,6 +3026,21 @@ window.__ModuleLoader__.load({
     .dsm-dialog-hint{margin:8px 0 0;color:var(--dsw-alias-label-tertiary);font-size:12px;line-height:18px}
     .dsm-dialog-body{margin:0;color:var(--dsw-alias-label-secondary);font-size:13px;line-height:20px}
     .dsm-dialog-error{margin:8px 0 0;color:var(--dsw-alias-state-error-primary);font-size:12px;line-height:18px}
+    /* The plugin page's appearance form. The Plugins page draws the bundle title,
+     * icon and save frame; these rules only lay out the two option groups. */
+    .dsm-config-root{display:flex;flex-direction:column;gap:16px}
+    .dsm-config-intro{margin:0;font-size:13px;line-height:20px;color:var(--dsw-alias-label-secondary)}
+    .dsm-config-group{display:flex;flex-direction:column;gap:4px}
+    .dsm-config-label{font-size:13px;line-height:20px;font-weight:600;color:var(--dsw-alias-label-primary)}
+    .dsm-config-hint{margin:0;color:var(--dsw-alias-label-tertiary);font-size:12px;line-height:18px}
+    .dsm-config-options{display:flex;flex-wrap:wrap;gap:6px;margin-top:2px}
+    .dsm-config-option{display:inline-flex;align-items:center;gap:6px;box-sizing:border-box;height:28px;padding:0 10px;border:1px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-sm);color:var(--dsw-alias-label-primary);font:inherit;font-size:12px;line-height:18px;cursor:pointer}
+    .dsm-config-option[data-checked='true']{border-color:var(--dsw-alias-state-business-primary);background:color-mix(in srgb,var(--dsw-alias-state-business-primary) 10%,transparent)}
+    .dsm-config-option input{margin:0;accent-color:var(--dsw-alias-state-business-primary)}
+    .dsm-config-reset{align-self:flex-start;box-sizing:border-box;height:26px;padding:0 8px;border:1px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-sm);background:transparent;color:var(--dsw-alias-label-secondary);font:inherit;font-size:12px;line-height:18px;cursor:pointer}
+    .dsm-config-reset:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}
+    .dsm-config-reset:disabled{opacity:.5;cursor:default}
+    .dsm-config-note{margin:0;font-size:12px;line-height:18px;color:var(--dsw-alias-label-tertiary)}
     .dsm-danger{color:var(--dsw-alias-state-error-primary)}
     .dsm-group{margin-bottom:4px;position:relative}
     .dsm-group[data-drop="before"]::before,.dsm-group[data-drop="after"]::after{content:"";position:absolute;z-index:6;left:2px;right:2px;height:2px;border-radius:1px;background:var(--dsw-alias-state-business-primary)}
@@ -2843,7 +3084,7 @@ window.__ModuleLoader__.load({
      * also stays lit at rest: new session is the row's primary action, and a plus
      * that only exists on hover is one the row's owner never finds. */
     .dsm-workspace-start{margin-left:4px;opacity:1}
-    .dsm-section-header{display:flex;align-items:center;flex:1;min-width:0;height:32px;touch-action:none;padding:0 8px;padding-inline-start:20px;border:0;border-radius:var(--dsw-radius-md);background:transparent;color:var(--dsw-alias-label-primary);font:inherit;text-align:left;cursor:pointer}
+    .dsm-section-header{display:flex;align-items:center;flex:1;min-width:0;height:32px;touch-action:none;padding:0 8px;padding-inline-start:var(--dsm-indent-section,20px);border:0;border-radius:var(--dsw-radius-md);background:transparent;color:var(--dsw-alias-label-primary);font:inherit;text-align:left;cursor:pointer}
     .dsm-section-header:hover{background:var(--dsw-alias-interactive-bg-hover)}
     .dsm-section-label{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:14px;line-height:20px;font-weight:600;margin:0 6px 0 4px}
     .dsm-section-count{flex:none;font-size:11px;line-height:16px;color:var(--dsw-alias-label-tertiary);font-variant-numeric:tabular-nums}
@@ -2885,7 +3126,7 @@ window.__ModuleLoader__.load({
     .dsm-row:has(.dsm-select-box:checked){background:var(--dsw-alias-interactive-bg-hover)}
     .dsm-levels{display:flex;flex-direction:column}
     .dsm-pin{flex:none;display:inline-flex;align-items:center;justify-content:center;width:16px;height:20px;margin-left:6px;color:var(--dsw-alias-label-caption)}
-    .dsm-row[data-flat="true"]{padding-inline-start:14px}
+    .dsm-row[data-flat="true"]{padding-inline-start:var(--dsm-indent-flat,14px)}
     .dsm-row[data-stacked="true"]{height:auto;min-height:48px;padding-top:4px;padding-bottom:4px;contain-intrinsic-size:auto 48px}
     .dsm-stack{display:flex;flex-direction:column;justify-content:center;flex:1;min-width:0;margin:0 6px 0 4px}
     .dsm-stack-main{display:flex;align-items:center;gap:4px;min-width:0}
@@ -2893,8 +3134,8 @@ window.__ModuleLoader__.load({
     .dsm-stack-sub{display:flex;align-items:center;gap:6px;min-width:0;margin-top:1px}
     .dsm-stack-sub .dsm-snippet{max-width:60%}
     .dsm-stack-sub .dsm-workspace{flex:none;max-width:40%}
-    .dsm-folder-group .dsm-row{padding-inline-start:48px}
-    .dsm-row{content-visibility:auto;contain-intrinsic-size:auto 32px;position:relative;display:flex;align-items:center;box-sizing:border-box;width:100%;height:32px;gap:0;padding:0 8px;padding-inline-start:32px;border-radius:var(--dsw-radius-md);color:var(--dsw-alias-label-primary);cursor:pointer;user-select:none;-webkit-user-drag:none;touch-action:none}
+    .dsm-folder-group .dsm-row{padding-inline-start:var(--dsm-indent-folder-row,48px)}
+    .dsm-row{content-visibility:auto;contain-intrinsic-size:auto 32px;position:relative;display:flex;align-items:center;box-sizing:border-box;width:100%;height:32px;gap:0;padding:0 8px;padding-inline-start:var(--dsm-indent-row,32px);border-radius:var(--dsw-radius-md);color:var(--dsw-alias-label-primary);cursor:pointer;user-select:none;-webkit-user-drag:none;touch-action:none}
     .dsm-row:hover{background:var(--dsw-alias-interactive-bg-hover)}
     .dsm-row[data-current="true"]{background:var(--dsw-alias-interactive-bg-hover)}
     .dsm-row[data-archived="true"]{opacity:.6}
@@ -3008,7 +3249,7 @@ window.__ModuleLoader__.load({
     .dsm-row:hover .dsm-pin,.dsm-row:focus-within .dsm-pin{display:none}
     .dsm-row:hover .dsm-action,.dsm-row:focus-within .dsm-action{opacity:1}
     .dsm-row:focus-visible,.dsm-action:focus-visible,.dsm-section-header:focus-visible{outline:2px solid var(--dsw-alias-focus-ring);outline-offset:-2px}
-    .dsm-overflow{display:block;width:100%;height:28px;padding:0 12px;padding-inline-start:52px;border:0;border-radius:var(--dsw-radius-sm);background:transparent;color:var(--dsw-alias-label-tertiary);font:inherit;font-size:12px;line-height:18px;text-align:left;cursor:pointer}
+    .dsm-overflow{display:block;width:100%;height:28px;padding:0 12px;padding-inline-start:var(--dsm-indent-overflow,52px);border:0;border-radius:var(--dsw-radius-sm);background:transparent;color:var(--dsw-alias-label-tertiary);font:inherit;font-size:12px;line-height:18px;text-align:left;cursor:pointer}
     .dsm-overflow:hover{background:transparent;color:var(--dsw-alias-label-secondary)}
     .dsm-search-meta{padding:10px 12px;font-size:12px;line-height:18px;color:var(--dsw-alias-label-tertiary)}
     .dsm-empty{display:flex;flex-direction:column;gap:8px;padding:16px 12px;text-align:center;font-size:13px;line-height:20px;color:var(--dsw-alias-label-tertiary)}
@@ -3292,13 +3533,17 @@ window.__ModuleLoader__.load({
     function SessionRow({
       sessionId, summary, status, accountId, accountOrder, currentId, archived, pinned, reviewLater = false,
       t, dragging = false, dropHalf = null, onDragStart, onDragOverRow, onDragEnd, onOpen, onSelectAction, onMove,
-      workspaceLabel, workspaceHint, snippet, titleMatch, canReorder = false, priority, flat = false,
+      workspaceLabel, workspaceHint, workspacePath, canReveal = false, snippet, titleMatch,
+      canReorder = false, priority, flat = false,
       pinnedSection = false, selectable = false, selected = false, onToggleSelect, toggleLabel,
       groupedByPriority = false, folderOptions, scope, onFolderOver, onAssignFolder, bulkMulti = false,
       stacked = false, model, subagents = NO_SUBAGENTS, registerRow,
     }) {
       const [menuOpen, setMenuOpen] = useState(false)
       const [subsOpen, setSubsOpen] = useState(false)
+      const revealLabel = typeof document !== 'undefined'
+        && document.documentElement?.getAttribute?.('data-platform') === 'darwin'
+        ? t('menu.revealFinder') : t('menu.revealFiles')
       const menuItems = useMemo(() => {
         const items = [
           // The id states the action, not the state: a label swap alone left the
@@ -3348,6 +3593,8 @@ window.__ModuleLoader__.load({
           { id: 'copyId', label: t('menu.copyId') },
         )
         if (summary?.cwd) items.push({ id: 'copyCwd', label: t('menu.copyCwd') })
+        if (workspacePath) items.push({ id: 'copyWorkspacePath', label: t('menu.copyWorkspacePath') })
+        if (workspacePath && canReveal) items.push({ id: 'revealWorkspace', label: revealLabel })
         items.push({ type: 'separator', id: 'sep-priority' })
         items.push({ type: 'label', id: 'priority-label', text: t('menu.priority') })
         for (const level of PRIORITY) {
@@ -3355,7 +3602,7 @@ window.__ModuleLoader__.load({
         }
         items.push({ id: 'priority:none', label: t('priority.none') })
         return items
-      }, [archived, folderOptions, pinned, reviewLater, summary?.cwd, t])
+      }, [archived, canReveal, folderOptions, pinned, revealLabel, reviewLater, summary?.cwd, t, workspacePath])
 
       const title = String(summary?.displayTitle || summary?.title || sessionId)
       const drop = dropHalf
@@ -4391,6 +4638,7 @@ window.__ModuleLoader__.load({
         pickDirectory, createWorkspace, searchSessions, searchResultLimit, useNotice, clearNotice,
         setPriority, setPriorities, priorityStore, folderStore, folderActions, watchRows, reviewStore, setReviewLater,
         autoArchiveStore, setAutoArchive, archiveMany, setTakeover, reportNotice, pinSessionAsync, unpinSessionAsync,
+        appearanceSource, nativeOpenSource, revealWorkspacePath,
       } = props
 
       const list = useSessions(snapshot => snapshot)
@@ -4408,6 +4656,16 @@ window.__ModuleLoader__.load({
       const reviewIds = useMemo(() => new Set(reviewRead.state.ids), [reviewRead])
       const autoArchiveSnapshot = useSyncExternalStore(autoArchiveStore.subscribe, autoArchiveStore.getSnapshot)
       const autoArchiveRead = useMemo(() => readAutoArchive(autoArchiveSnapshot), [autoArchiveSnapshot])
+      // Layout preferences are part of this plugin's Host Config, not a second
+      // store: the settings page writes the accepted document and this subscription
+      // paints it. A Host that never serves Config still renders the shipped values.
+      const appearanceSnapshot = useSyncExternalStore(appearanceSource.subscribe, appearanceSource.getSnapshot)
+      const appearance = useMemo(() => appearanceOf(appearanceSnapshot?.value), [appearanceSnapshot])
+      // The configured page size is the default and the "show more" step; a
+      // session with live attention still raises its own page independently.
+      const pageSize = useMemo(() => pageSizeOf(appearanceSnapshot?.value), [appearanceSnapshot])
+      const nativeOpenSnapshot = useSyncExternalStore(nativeOpenSource.subscribe, nativeOpenSource.getSnapshot)
+      const canRevealWorkspace = nativeOpenSnapshot.available === true
       const folderSnapshot = useSyncExternalStore(folderStore.subscribe, folderStore.getSnapshot)
       const folderRead = useMemo(() => readFolderState(folderSnapshot), [folderSnapshot])
       const folderReadonly = folderRead.mode === 'readonly'
@@ -4697,6 +4955,7 @@ window.__ModuleLoader__.load({
       }, [tree, rollup, statuses, list.byId])
 
       const workspaceLabelBySession = useMemo(() => workspaceLabels(workspaces), [workspaces])
+      const workspacePathBySession = useMemo(() => workspacePaths(workspaces), [workspaces])
 
       // Running work is never a sweep candidate; every other dot is fair game once
       // the idle window has passed.
@@ -4773,19 +5032,19 @@ window.__ModuleLoader__.load({
       // the folder section key so a folder's page never collides with a workspace's.
       const folderPageProps = (key, sessions) => {
         const required = requiredPageLimit(sessions, attention, currentId)
-        const stored = pages[key] ?? SESSION_PAGE_BASE
-        const limit = Math.max(stored, required)
+        const stored = pages[key] ?? pageSize
+        const limit = Math.max(stored, pageSize, required)
         return {
           pageLimit: limit,
           pageRequired: required,
-          pageExpanded: stored > SESSION_PAGE_BASE,
+          pageExpanded: limit > pageSize,
           onShowMore: () => setPages((state) => {
             const nextRequired = requiredPageLimit(sessions, attention, currentId)
-            const effective = Math.max(state[key] ?? SESSION_PAGE_BASE, nextRequired)
+            const effective = Math.max(state[key] ?? pageSize, pageSize, nextRequired)
             const hidden = sessions.length - pageRows(sessions, effective, nextRequired).visible.length
-            return { ...state, [key]: nextPageLimit(effective, hidden) }
+            return { ...state, [key]: nextPageLimit(effective, hidden, pageSize) }
           }),
-          onCollapsePage: () => setPages(state => ({ ...state, [key]: SESSION_PAGE_BASE })),
+          onCollapsePage: () => setPages(state => ({ ...state, [key]: pageSize })),
         }
       }
 
@@ -4875,6 +5134,16 @@ window.__ModuleLoader__.load({
           if (cwd) void copyText(cwd)
           return
         }
+        if (action === 'copyWorkspacePath') {
+          const path = workspacePathBySession.get(sessionId)
+          if (path) void copyText(path)
+          return
+        }
+        if (action === 'revealWorkspace') {
+          const path = workspacePathBySession.get(sessionId)
+          if (path) revealWorkspacePath(path)
+          return
+        }
         if (action === 'pin') { void pinSession(sessionId); return }
         if (action === 'unpin') { void unpinSession(sessionId); return }
         if (action === 'fork') { void forkSession(sessionId); return }
@@ -4882,7 +5151,8 @@ window.__ModuleLoader__.load({
         if (action === 'archive') { void archiveSession(sessionId); return }
         if (action === 'unarchive') { void unarchiveSession(sessionId); return }
       }, [archiveSession, byId, copyText, folderActions, folderEntries, folderReadonly, forkSession, move,
-        pinSession, setPriority, setReviewLater, unpinSession, unarchiveSession, workspaceMembers, workspaceOf, workspaceReady])
+        pinSession, revealWorkspacePath, setPriority, setReviewLater, unpinSession, unarchiveSession,
+        workspaceMembers, workspaceOf, workspacePathBySession, workspaceReady])
 
       const startBulk = useCallback((workspaceId) => {
         setPriorityView(false)
@@ -5061,6 +5331,8 @@ window.__ModuleLoader__.load({
           // Hover-only: the owning workspace for rows grouped under its header, and
           // for the pinned / priority blocks that span workspaces.
           workspaceHint: workspaceLabelBySession.get(sessionId),
+          workspacePath: workspacePathBySession.get(sessionId),
+          canReveal: canRevealWorkspace,
           flat,
           pinnedSection,
           selectable: bulkActive ? true : selectable,
@@ -5078,7 +5350,8 @@ window.__ModuleLoader__.load({
       // something else rebuilt the rows.
       }, [archivedSet, bulk, byId, currentId, drag, dropTarget, folderOptionsCache, handleAssignFolder, modelIndex, registerRow, reviewIds, subagentIndex,
         handleDragEnd, handleDragOverMulti, handleDragOverRow, handleFolderOver, handleToggleSelect, move, open,
-        pinnedSet, priorities, selectAction, statusCache, statusOfId, t, workspaceLabelBySession, workspaceOf])
+        canRevealWorkspace, pinnedSet, priorities, selectAction, statusCache, statusOfId, t,
+        workspaceLabelBySession, workspacePathBySession, workspaceOf])
 
       // Priority view: the same rows, grouped by the label they carry. Order inside a
       // level follows the active ordering, so switching order still reads naturally.
@@ -5175,7 +5448,7 @@ window.__ModuleLoader__.load({
             for (const section of view.sections) {
               if (folderCollapsed[section.key] === true) continue
               const required = requiredPageLimit(section.sessions, attention, currentId)
-              const limit = Math.max(pages[section.key] ?? SESSION_PAGE_BASE, required)
+              const limit = Math.max(pages[section.key] ?? pageSize, pageSize, required)
               ids.push(...pageRows(section.sessions, limit, required).visible)
             }
             continue
@@ -5183,11 +5456,11 @@ window.__ModuleLoader__.load({
           // The page a block shows is max(stored limit, attention requirement), the
           // same derivation its rows and its "show more" control use.
           const required = requiredPageLimit(group.sessions, attention, currentId)
-          const limit = Math.max(pages[group.key] ?? SESSION_PAGE_BASE, required)
+          const limit = Math.max(pages[group.key] ?? pageSize, pageSize, required)
           ids.push(...pageRows(group.sessions, limit, required).visible)
         }
         return ids
-      }, [attention, collapsed, currentId, folderCollapsed, folderViews, levelCollapsed, pages, pinnedCollapsed, pinnedOrder, priorityLevels, priorityView, projectsCollapsed, results, reviewSessions, reviewView, searching, tree, wide])
+      }, [attention, collapsed, currentId, folderCollapsed, folderViews, levelCollapsed, pageSize, pages, pinnedCollapsed, pinnedOrder, priorityLevels, priorityView, projectsCollapsed, results, reviewSessions, reviewView, searching, tree, wide])
 
       // The key rather than the array: `children` is rebuilt with every snapshot,
       // so depending on the array would re-open every stream on every job tick.
@@ -5299,20 +5572,20 @@ window.__ModuleLoader__.load({
             : () => openCreateFolder(group.workspaceId),
           newFolderLabel: t('folders.new'),
           startLabel: t('action.newSession'),
-          pageLimit: pages[group.key] ?? SESSION_PAGE_BASE,
+          pageLimit: Math.max(pages[group.key] ?? pageSize, pageSize),
           pageRequired: requiredPageLimit(group.sessions, attention, currentId),
-          pageExpanded: (pages[group.key] ?? SESSION_PAGE_BASE) > SESSION_PAGE_BASE,
+          pageExpanded: Math.max(pages[group.key] ?? pageSize, pageSize) > pageSize,
           // The page a block shows is max(stored limit, attention requirement), so
           // "show more" must step from that effective limit: stepping from the
           // stored one left the button dead whenever attention had already opened
           // the block past the next step.
           onShowMore: () => setPages(state => {
             const required = requiredPageLimit(group.sessions, attention, currentId)
-            const effective = Math.max(state[group.key] ?? SESSION_PAGE_BASE, required)
+            const effective = Math.max(state[group.key] ?? pageSize, pageSize, required)
             const hidden = group.sessions.length - pageRows(group.sessions, effective, required).visible.length
-            return { ...state, [group.key]: nextPageLimit(effective, hidden) }
+            return { ...state, [group.key]: nextPageLimit(effective, hidden, pageSize) }
           }),
-          onCollapsePage: () => setPages(state => ({ ...state, [group.key]: SESSION_PAGE_BASE })),
+          onCollapsePage: () => setPages(state => ({ ...state, [group.key]: pageSize })),
           expandLabel: n => t('sessions.expand', { n }),
           collapseLabel: t('sessions.collapse'),
           // Only a registered workspace can host a new session or be reordered.
@@ -5360,7 +5633,11 @@ window.__ModuleLoader__.load({
         host.scrollTop = scrollMemory.get(viewKey) ?? 0
       }, [viewKey])
 
-      const region = h('div', { className: 'dsm-region' },
+      // Every indentation rule reads one custom property; the settings page's
+      // accepted Config writes them on the region root, so a change repaints without
+      // a stylesheet edit.
+      const layoutStyle = appearanceStyle(appearance)
+      const region = h('div', { className: 'dsm-region', style: layoutStyle },
         h('div', { className: 'dsm-head' },
           searchOpen
             ? h('span', { className: 'dsm-search' },
@@ -5620,6 +5897,8 @@ window.__ModuleLoader__.load({
                 onSelectAction: selectAction,
                 onMove: () => {},
                 workspaceLabel: node.workspace,
+                workspacePath: workspacePathBySession.get(node.id),
+                canReveal: canRevealWorkspace,
                 stacked: true,
                 snippet: node.snippet,
                 titleMatch: node.titleMatch,
@@ -5655,6 +5934,8 @@ window.__ModuleLoader__.load({
                 onSelectAction: selectAction,
                 onMove: () => {},
                 workspaceLabel: workspaceLabelBySession.get(sessionId),
+                workspacePath: workspacePathBySession.get(sessionId),
+                canReveal: canRevealWorkspace,
                 canReorder: false,
                 flat: true,
               })
@@ -5838,6 +6119,112 @@ window.__ModuleLoader__.load({
       ))
     }
 
+    /**
+     * The plugin's configuration page on the Plugins page.
+     *
+     * It edits the Host Config (`indent`, `density`) through the shared settings
+     * document: every radio stages a draft, Save sends one revision-fenced
+     * mutation, and leaving the page (SettingsForm's unmount) drops the draft.
+     * The same accepted value is what the sidebar subscribes to, so a save repaints
+     * the list without a reload.
+     * @param {object} props - `{ t, scope }`.
+     * @returns {object} the form (or its loading line).
+     */
+    function SessionManagerConfigPage({ t, scope }) {
+      // Bind through wrappers: the shared form is a service object and its methods
+      // are called with that object as receiver, not as a bare function.
+      const subscribe = useCallback(listener => scope.subscribe(listener), [scope])
+      const getSnapshot = useCallback(() => scope.getSnapshot(), [scope])
+      const snapshot = useSyncExternalStore(subscribe, getSnapshot)
+      const accepted = useMemo(() => ({
+        ...appearanceOf(snapshot?.value),
+        pageSize: pageSizeOf(snapshot?.value),
+      }), [snapshot])
+      const [draft, setDraft] = useState(null)
+      const [saving, setSaving] = useState(false)
+      const [failed, setFailed] = useState(false)
+      const staged = draft ?? accepted
+      const writable = snapshot?.writable === true
+      const dirty = draft !== null && (
+        draft.indent !== accepted.indent
+        || draft.density !== accepted.density
+        || draft.pageSize !== accepted.pageSize
+      )
+      const status = snapshot?.status
+      if (status === undefined || status === 'loading') {
+        return h('p', { className: 'dsm-config-note', role: 'status' }, t('config.loading'))
+      }
+      const change = (key, value) => {
+        setDraft({ ...staged, [key]: value })
+        setFailed(false)
+      }
+      const save = () => {
+        if (!writable || !dirty || saving) return
+        const ops = []
+        if (staged.indent !== accepted.indent) ops.push({ op: 'set', path: ['indent'], value: staged.indent })
+        if (staged.density !== accepted.density) ops.push({ op: 'set', path: ['density'], value: staged.density })
+        if (staged.pageSize !== accepted.pageSize) ops.push({ op: 'set', path: ['pageSize'], value: staged.pageSize })
+        if (ops.length === 0) {
+          setDraft(null)
+          return
+        }
+        setSaving(true)
+        Promise.resolve(scope.mutate(ops, snapshot.revision)).then((ok) => {
+          setSaving(false)
+          if (ok) { setDraft(null); setFailed(false) } else { setFailed(true) }
+        }).catch(() => {
+          setSaving(false)
+          setFailed(true)
+        })
+      }
+      const choice = (key, labelKey, values, labelOf) => h('div', { className: 'dsm-config-group', key },
+        h('div', { className: 'dsm-config-label' }, t(labelKey)),
+        h('div', { className: 'dsm-config-hint' }, t(`${labelKey}Hint`)),
+        h('div', {
+          className: 'dsm-config-options',
+          role: 'radiogroup',
+          'aria-label': t(labelKey),
+        }, values.map(value => h('label', {
+          key: value,
+          className: 'dsm-config-option',
+          'data-checked': staged[key] === value ? 'true' : undefined,
+        },
+        h('input', {
+          type: 'radio',
+          name: `dsm-config-${key}`,
+          value,
+          checked: staged[key] === value,
+          disabled: !writable || saving,
+          onChange: () => change(key, value),
+        }),
+        h('span', null, t(labelOf(value))))))
+      )
+      return h(SettingsForm, {
+        labels: {
+          unavailable: t('config.unavailable'),
+          readOnly: t('config.readonly'),
+          saveFailed: t('config.saveFailed'),
+          save: t('config.save'),
+          saving: t('config.saving'),
+        },
+        state: { available: status === 'ready', writable, dirty, invalid: false, saving, failed },
+        onSave: save,
+        onDiscard: () => { setDraft(null); setFailed(false) },
+      },
+      h('div', { className: 'dsm-config-root' },
+        h('p', { className: 'dsm-config-intro' }, t('config.intro')),
+        choice('indent', 'config.indent', APPEARANCE_PRESETS.indent, value => `config.indent.${value}`),
+        choice('density', 'config.density', APPEARANCE_PRESETS.density, value => `config.density.${value}`),
+        choice('pageSize', 'config.pageSize', PAGE_SIZE_PRESETS, value => `config.pageSize.${value}`),
+        h('button', {
+          type: 'button',
+          className: 'dsm-config-reset',
+          disabled: !writable || saving || isDefaultConfig(staged),
+          onClick: () => { setDraft({ ...CONFIG_DEFAULT }); setFailed(false) },
+        }, t('config.reset')),
+        h('p', { className: 'dsm-config-note' }, t('config.note'))))
+    }
+
     /** Required client services; `jobs` is fetched lazily because a build may omit it. */
     /* ------------------------------------------------------------------ *
      * Host half: registration, stores, and host-service actions.
@@ -5898,6 +6285,55 @@ window.__ModuleLoader__.load({
       const folders = folderStore(require)
       const autoArchive = autoArchiveStore(require)
       const takeover = takeoverStore(require)
+      // The plugin's Host Config through the shared settings surface. The settings
+      // service is an optional capability: without it the list still renders the
+      // shipped defaults and no configuration page is offered. The service may
+      // mount after this plugin, so the source attaches when it appears and drops
+      // back to the defaults when it goes away.
+      const appearanceSource = (() => {
+        const listeners = new Set()
+        let scope
+        let unsubscribe
+        const notify = () => { for (const listener of listeners) listener() }
+        return {
+          getSnapshot: () => scope?.getSnapshot() ?? DEFAULT_APPEARANCE_SNAPSHOT,
+          subscribe(listener) {
+            listeners.add(listener)
+            return () => { listeners.delete(listener) }
+          },
+          attach(next) {
+            scope = next
+            if (unsubscribe !== undefined) {
+              try { unsubscribe() } catch { /* the old service is already gone */ }
+              unsubscribe = undefined
+            }
+            if (scope !== undefined && typeof scope.subscribe === 'function') {
+              unsubscribe = scope.subscribe(notify)
+            }
+            notify()
+          },
+        }
+      })()
+
+      // Native directory reveal through the Session Remote. Unavailable on a Host
+      // without a desktop, so the row menu simply omits the action there.
+      const nativeOpenSource = (() => {
+        let snapshot = { available: false }
+        const listeners = new Set()
+        const publish = () => { for (const listener of listeners) listener() }
+        return {
+          getSnapshot: () => snapshot,
+          subscribe(listener) {
+            listeners.add(listener)
+            return () => { listeners.delete(listener) }
+          },
+          setAvailable(next) {
+            if (snapshot.available === next) return
+            snapshot = { available: next }
+            publish()
+          },
+        }
+      })()
       // The host half has no injected `t`: bind the namespace once so failure
       // notices follow the active language instead of always speaking Chinese.
       const hostT = ctx.locale.bind(NS)
@@ -6112,6 +6548,26 @@ window.__ModuleLoader__.load({
               const next = setReviewLater(read.state, sessionId, marked)
               if (next !== read.state) reviewLater.set(next)
             },
+            // The region only reads the accepted Config; the settings page owns the
+            // writes, so this face stays free of a second appearance store.
+            appearanceSource,
+            nativeOpenSource,
+            revealWorkspacePath: (path) => {
+              const session = ctx.get('remote')?.session
+              if (typeof session?.openWorkspacePath !== 'function') {
+                noticeSource.set(hostT('notice.revealFailed'), 'warn')
+                return
+              }
+              Promise.resolve(session.openWorkspacePath({ path, action: 'reveal' })).then((result) => {
+                if (result?.ok !== false) return
+                const message = result.error?.message || hostT('notice.revealFailed')
+                noticeSource.set(`${hostT('notice.revealFailed')}：${message}`, 'warn')
+                console.warn('[dsh-session-manager] reveal workspace path failed', result.error)
+              }).catch((error) => {
+                noticeSource.set(`${hostT('notice.revealFailed')}：${error?.message || String(error)}`, 'warn')
+                console.warn('[dsh-session-manager] reveal workspace path failed', error)
+              })
+            },
             hooks: { notice: noticeSource, jobs: jobsSource },
           }),
         }, SessionManagerRegion)
@@ -6134,6 +6590,39 @@ window.__ModuleLoader__.load({
           if (dispose !== undefined) { dispose(); dispose = undefined }
         }
       }), 'dsh-session-manager: browsing region')
+
+      // Bundles carry their own configuration on the Plugins page. This page edits
+      // the accepted Host Config the sidebar also reads, so the two surfaces can
+      // never drift into separate stores. `ctx.inject` waits for the optional
+      // settings service; without it the plugin still renders its own region.
+      ctx.inject(['configForms'], (scoped) => {
+        const forms = scoped.get('configForms')
+        if (typeof forms?.get !== 'function') return
+        const scope = forms.get(CONFIG_ID)
+        if (scope === undefined) return
+        scoped.effect(() => {
+          appearanceSource.attach(scope)
+          return () => appearanceSource.attach(undefined)
+        }, 'dsh-session-manager: appearance source')
+        scoped.effect(() => ctx.slots.inject('plugins.bundle.config', () => ctx.slots.register({
+          name: 'plugins.bundle.config',
+          key: BUNDLE_ID,
+          locale: NS,
+          registrant: '@pianner/dsh-session-manager',
+        }, props => h(SessionManagerConfigPage, { ...props, t: hostT, scope }))), 'dsh-session-manager: plugin configuration')
+      })
+
+      // The Session Remote's desktop check gates the row menu's reveal action.
+      // Absent on a Host without a desktop, so the action is never shown there.
+      ctx.inject(['remote', 'remote.session'], (scoped) => {
+        const session = scoped.get('remote')?.session
+        if (typeof session?.canOpenWorkspacePath !== 'function') return
+        let alive = true
+        Promise.resolve(session.canOpenWorkspacePath()).then((result) => {
+          if (alive) nativeOpenSource.setAvailable(result?.ok === true && result.value === true)
+        }).catch(() => { /* a failed probe reads as no desktop */ })
+        scoped.effect(() => () => { alive = false; nativeOpenSource.setAvailable(false) }, 'dsh-session-manager: native open availability')
+      })
 
       // The foot of the sidebar carries the way back while the region is handed to
       // the shipped browser: without it, yielding would be a one-way door.

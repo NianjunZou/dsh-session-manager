@@ -1,6 +1,6 @@
 {
   "name": "@pianner/dsh-session-manager",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "description": "Codex-style left session manager for DSH workspaces.",
   "type": "module",
   "main": "src/index.js",
@@ -72,6 +72,7 @@
   },
   "peerDependencies": {
     "@deepseek-ai/cordis": "^4.0.2",
+    "@deepseek-ai/dsh-api-job-controller": ">=0.2.0-alpha.0 <0.3.0-0",
     "@deepseek-ai/dsh-api-session-controller": ">=0.2.0-alpha.0 <0.3.0-0",
     "@deepseek-ai/dsh-api-workspace-controller": ">=0.2.0-alpha.0 <0.3.0-0",
     "@deepseek-ai/dsh-client-locale": ">=0.2.0-alpha.0 <0.3.0-0",
@@ -83,8 +84,7 @@
     "@deepseek-ai/dsh-client-ui-slots": ">=0.2.0-alpha.0 <0.3.0-0",
     "@deepseek-ai/dsh-client-ui-workspace": ">=0.2.0-alpha.0 <0.3.0-0",
     "react": "^18.2.0",
-    "react-dom": "^18.2.0",
-    "@deepseek-ai/dsh-api-job-controller": ">=0.2.0-alpha.0 <0.3.0-0"
+    "react-dom": "^18.2.0"
   },
   "peerDependenciesMeta": {
     "@deepseek-ai/cordis": {
@@ -129,5 +129,8 @@
     "@deepseek-ai/dsh-api-job-controller": {
       "optional": true
     }
+  },
+  "dependencies": {
+    "@deepseek-ai/schemastery": "~3.19.0"
   }
 }
