@@ -145,9 +145,52 @@ test('buildChildren merges the parent edge and the durable subagent catalog', ()
 })
 
 test('buildChildren ignores self-parenting and non-string identities', () => {
-  const snapshot = list([{ id: 'a', parentId: 'a' }, { id: 'b', parentId: 42 }])
+  const snapshot = list([{ id: 'a', parentId: 'a', origin: 'subagent' }, { id: 'b', parentId: 42, origin: 'subagent' }])
   const children = buildChildren(snapshot)
   assert.equal(children.size, 0)
+})
+
+test('buildChildren never treats a forked session as a subagent child', () => {
+  // The Host records a fork's seed lineage as `parentSessionId`, so the row has
+  // a `parentId` but no `origin`: it is an independent top-level session.
+  const snapshot = list([
+    { id: 'source' },
+    { id: 'forked', parentId: 'source', running: true },
+    { id: 'child', parentId: 'source', origin: 'subagent' },
+  ])
+  const children = buildChildren(snapshot)
+  assert.deepEqual(children.get('source'), ['child'])
+  assert.equal(children.has('forked'), false)
+  assert.deepEqual(subagentEntries(snapshot, children, 'source').map(entry => entry.id), ['child'])
+})
+
+test('a running fork leaves its source row idle while a real subagent still folds', () => {
+  const forked = list([
+    { id: 'source' },
+    { id: 'forked', parentId: 'source', running: true },
+  ])
+  // The fork's own background job belongs to the fork, not to its source.
+  const forkOnly = buildRollup(forked, jobs({ forked: [{ status: 'running' }] }))
+  const source = forkOnly.rollup.get('source')
+  assert.equal(source.subagentsTotal, 0)
+  assert.equal(source.subagentsRunning, 0)
+  assert.equal(source.jobsRunning, 0)
+  const status = statusOf('source', { rollup: forkOnly.rollup, statusSnapshot: statuses({ source: {} }) })
+  assert.equal(status.dot, DOT.IDLE)
+  assert.equal(status.activity.subagents.running, 0)
+  // The fork keeps its own activity and row.
+  assert.equal(forkOnly.rollup.get('forked').selfRunning, true)
+  assert.equal(watchTargets(['source'], forkOnly.children).includes('forked'), false)
+
+  // Guard the other direction: the fix must not stop real subagents from folding.
+  const delegated = list([
+    { id: 'source' },
+    { id: 'child', parentId: 'source', origin: 'subagent', running: true },
+  ])
+  const withChild = buildRollup(delegated, jobs({}))
+  assert.equal(withChild.rollup.get('source').subagentsTotal, 1)
+  assert.equal(withChild.rollup.get('source').subagentsRunning, 1)
+  assert.equal(statusOf('source', { rollup: withChild.rollup, statusSnapshot: statuses({ source: {} }) }).dot, DOT.SUBAGENT)
 })
 
 test('descendantsOf walks the whole subtree once and survives a cycle', () => {
@@ -241,7 +284,7 @@ test('buildRollup reads subagent timing from the list row projection too', () =>
 })
 
 test('buildRollup degrades instead of looping on a cyclic parent chain', () => {
-  const snapshot = list([{ id: 'a', parentId: 'b' }, { id: 'b', parentId: 'a' }])
+  const snapshot = list([{ id: 'a', parentId: 'b', origin: 'subagent' }, { id: 'b', parentId: 'a', origin: 'subagent' }])
   const { rollup } = buildRollup(snapshot, jobs({}))
   assert.equal(rollup.get('a').jobsRunning, 0)
   assert.equal(rollup.get('b').jobsRunning, 0)
@@ -1120,7 +1163,7 @@ test('subagentEntries names each child from the catalog and carries its model an
 
 test('subagentEntries follows the catalog (creation) order, not the byId order', () => {
   const list = {
-    byId: { p: { id: 'p' }, late: { id: 'late', parentId: 'p' }, early: { id: 'early', parentId: 'p' }, stray: { id: 'stray', parentId: 'p' } },
+    byId: { p: { id: 'p' }, late: { id: 'late', parentId: 'p', origin: 'subagent' }, early: { id: 'early', parentId: 'p', origin: 'subagent' }, stray: { id: 'stray', parentId: 'p', origin: 'subagent' } },
     projectionsBySession: { p: { values: { subagentCatalog: [{ id: 'early', label: 'E', mode: 'one-shot' }, { id: 'late', label: 'L', mode: 'one-shot' }] } } },
   }
   assert.deepEqual(subagentEntries(list, buildChildren(list), 'p').map(e => e.id), ['early', 'late', 'stray'])

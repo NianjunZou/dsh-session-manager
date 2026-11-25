@@ -652,6 +652,47 @@ test('the dot title carries the composition that the glyphs used to', () => {
   assert.deepEqual(plain(slots[0]['data-dot']), 'ongoing')
 })
 
+test('a running fork spins its own row, never its source', () => {
+  const applied = applyPlugin()
+  const data = fixtures()
+  // A fork carries `parentSessionId` (seed lineage) but stays an independent
+  // row: the source keeps resting while only the fork runs.
+  data.list.ids = [...data.list.ids, 'forked']
+  data.list.byId.forked = {
+    id: 'forked', parentId: 'w1-a', displayTitle: 'Forked', running: true,
+    blank: false, retainedBy: { mainView: 0 }, updatedAt: 6,
+  }
+  data.workspaces.items[0].sessionIds = [...data.workspaces.items[0].sessionIds, 'forked']
+  data.list.byId['w1-a'].running = false
+  data.list.byId.child.running = false
+  const props = {
+    wide: true,
+    expandSidebar: () => {},
+    useSessions: selector => selector(data.list),
+    useWorkspaces: selector => selector(data.workspaces),
+    useSessionStatus: selector => selector(data.statuses),
+    useJobs: selector => selector(data.jobs),
+    useNotice: selector => selector(undefined),
+    t: (key, params) => (params ? `${key}:${JSON.stringify(params)}` : key),
+    ...applied.injected,
+  }
+  const { tree } = applied.react.render(applied.registered.Component, props)
+  const slotOf = (id) => {
+    let row = null
+    walk(tree, node => { if (node.props?.['data-dsm-session'] === id) row = node })
+    assert.notEqual(row, null, `row ${id} renders`)
+    const slots = []
+    walk(row, node => { if (node.props?.className === 'dsm-dot-slot') slots.push(node.props) })
+    assert.equal(slots.length, 1, 'exactly one status cell per row')
+    return slots[0]
+  }
+  const source = slotOf('w1-a')
+  assert.equal(plain(source['data-dot']), 'none', 'the source row keeps resting')
+  assert.equal(source.title, 'status.idle')
+  const fork = slotOf('forked')
+  assert.equal(plain(fork['data-dot']), 'ongoing', 'the fork reports its own run')
+})
+
 test('a running subtree and a live job fold into one dot; a settled failure never paints', () => {
   const applied = applyPlugin()
   const { tree } = renderRegion(applied)

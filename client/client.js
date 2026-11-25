@@ -111,13 +111,19 @@ window.__ModuleLoader__.load({
     }
 
     /**
-     * Direct children of every session, merged from the two host-published edges.
+     * Direct subagents of every session, merged from the two host-published edges.
      *
      * `byId[*].parentId` covers rows the Host materialized for a child that has a
      * live scope; `projectionValues.subagentCatalog` covers the parent's own durable
      * catalog, which also survives after the child scope is gone. Rows the Host
-     * itself filters out (`mode: 'external'`) are excluded, so the tree here matches
-     * the tree the Host renders.
+     * itself filters out (`mode: 'external'`) are excluded, so the edges here are
+     * the same subagent edges the Host publishes.
+     *
+     * Only `origin === 'subagent'` rows become edges here. A forked session also
+     * carries a `parentId` — the Host records the seed lineage as `parentSessionId`
+     * — but it is an independent top-level session, not a delegated child: folding
+     * its run into the source row would light the source as busy while only the
+     * fork works.
      *
      * @param {any} list - `sessions.list` snapshot.
      * @returns {Map<string, string[]>} parent id -> ordered child ids.
@@ -134,6 +140,7 @@ window.__ModuleLoader__.load({
       if (!byId || typeof byId !== 'object') return children
       for (const row of Object.values(byId)) {
         if (!row || typeof row.id !== 'string') continue
+        if (row.origin !== SUBAGENT_ORIGIN) continue
         add(row.parentId, row.id)
       }
       for (const [parentId, projection] of Object.entries(list.projectionsBySession || {})) {
