@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.5.0 - 2026-11-26
+
+### 版本与兼容（破坏性：更低的宿主不再加载）
+
+- **绑定 DSH `0.2.3-alpha.2`**：`engines.dsh` 与全部 `@deepseek-ai/dsh-*` peer 范围固定为
+  `>=0.2.3-alpha.2 <0.3.0`，并新增 `@deepseek-ai/dsh-client-ui-session-status` peer。低于该版本的宿主
+  （含桌面版 0.2.2-rc.5）会拒绝加载本插件，避免旧 DSH 升级插件后被新客户端契约影响。
+- **对齐 lane 迁移**：`test/alignment.test.js` 的 `RELEASE` 改为 `0.2.3-alpha.2`；`useSessionStatus` /
+  `SessionStatus` 迁到 `packages/client/ui-session-status`，任务面板来源由 `JobListAction.tsx` 改为
+  `JobsSection.tsx`；新增「原生行子座位仍存在且 kind 未变」断言。
+
+### 复用审计（无行为变更）
+
+- 会话状态表、内容索引搜索、置顶/归档/分叉/重命名、`StateDot`/`Menu`/`Modal`、主题 token 与
+  `dsh-client-store` 均已是原生能力，本版把这条边界写进 README 的「与官方会话区的关系」。
+- 行内子槽（`leading` / `trailing` / `hover` / `row.action`）**不可复用**：`ui-slots` 拒绝同名子槽的
+  二次声明（`already declared`），且 `renderSlot` 越界抛 `SlotOwnershipError`。曾尝试由本插件声明并
+  转发，验证后回退，结论与证据已记录。
+
 ## 0.4.2 - 2026-11-25
 
 ### 修复

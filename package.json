@@ -1,6 +1,6 @@
 {
   "name": "@pianner/dsh-session-manager",
-  "version": "0.4.2",
+  "version": "0.5.0",
   "description": "Codex-style left session manager for DSH workspaces.",
   "type": "module",
   "main": "src/index.js",
@@ -54,7 +54,8 @@
     "url": "https://github.com/NianjunZou/dsh-session-manager/issues"
   },
   "engines": {
-    "node": ">=20"
+    "node": ">=20",
+    "dsh": ">=0.2.3-alpha.2 <0.3.0"
   },
   "dsh": {
     "manifestVersion": 1,
@@ -72,19 +73,20 @@
   },
   "peerDependencies": {
     "@deepseek-ai/cordis": "^4.0.2",
-    "@deepseek-ai/dsh-api-job-controller": ">=0.2.0-alpha.0 <0.3.0-0",
-    "@deepseek-ai/dsh-api-session-controller": ">=0.2.0-alpha.0 <0.3.0-0",
-    "@deepseek-ai/dsh-api-workspace-controller": ">=0.2.0-alpha.0 <0.3.0-0",
-    "@deepseek-ai/dsh-client-locale": ">=0.2.0-alpha.0 <0.3.0-0",
-    "@deepseek-ai/dsh-client-store": ">=0.2.0-alpha.0 <0.3.0-0",
-    "@deepseek-ai/dsh-client-ui-primitives": ">=0.2.0-alpha.0 <0.3.0-0",
-    "@deepseek-ai/dsh-client-ui-renderer": ">=0.2.0-alpha.0 <0.3.0-0",
-    "@deepseek-ai/dsh-client-ui-session": ">=0.2.0-alpha.0 <0.3.0-0",
-    "@deepseek-ai/dsh-client-ui-sidebar": ">=0.2.0-alpha.0 <0.3.0-0",
-    "@deepseek-ai/dsh-client-ui-slots": ">=0.2.0-alpha.0 <0.3.0-0",
-    "@deepseek-ai/dsh-client-ui-workspace": ">=0.2.0-alpha.0 <0.3.0-0",
+    "@deepseek-ai/dsh-api-job-controller": ">=0.2.3-alpha.2 <0.3.0-0",
+    "@deepseek-ai/dsh-api-session-controller": ">=0.2.3-alpha.2 <0.3.0-0",
+    "@deepseek-ai/dsh-api-workspace-controller": ">=0.2.3-alpha.2 <0.3.0-0",
+    "@deepseek-ai/dsh-client-locale": ">=0.2.3-alpha.2 <0.3.0-0",
+    "@deepseek-ai/dsh-client-store": ">=0.2.3-alpha.2 <0.3.0-0",
+    "@deepseek-ai/dsh-client-ui-primitives": ">=0.2.3-alpha.2 <0.3.0-0",
+    "@deepseek-ai/dsh-client-ui-renderer": ">=0.2.3-alpha.2 <0.3.0-0",
+    "@deepseek-ai/dsh-client-ui-session": ">=0.2.3-alpha.2 <0.3.0-0",
+    "@deepseek-ai/dsh-client-ui-sidebar": ">=0.2.3-alpha.2 <0.3.0-0",
+    "@deepseek-ai/dsh-client-ui-slots": ">=0.2.3-alpha.2 <0.3.0-0",
+    "@deepseek-ai/dsh-client-ui-workspace": ">=0.2.3-alpha.2 <0.3.0-0",
     "react": "^18.2.0",
-    "react-dom": "^18.2.0"
+    "react-dom": "^18.2.0",
+    "@deepseek-ai/dsh-client-ui-session-status": ">=0.2.3-alpha.2 <0.3.0-0"
   },
   "peerDependenciesMeta": {
     "@deepseek-ai/cordis": {
@@ -127,6 +129,9 @@
       "optional": true
     },
     "@deepseek-ai/dsh-api-job-controller": {
+      "optional": true
+    },
+    "@deepseek-ai/dsh-client-ui-session-status": {
       "optional": true
     }
   },

@@ -109,26 +109,34 @@ DSH 客户端对"会话失败"没有权威信号：`SessionStatus` 只有 `runni
 
 ## 兼容性
 
-针对 DSH desktop 的 web client 开发与测试，已验证基线 **`dsh-v0.2.2-rc.5`**（`client-ui-slots` /
-`client-ui-sidebar` / `client-ui-workspace` / `client-ui-session` 的 `0.2.2-rc.5` 契约）。
-peer 范围 `>=0.2.0-alpha.0 <0.3.0-0` 按 DSH 运行时的 `includePrerelease` 语义覆盖 0.2.1-alpha.5 与
-0.2.2-rc.1、0.2.2-rc.5，并排除 0.3.0-alpha.*。其它 DSH 版本可能因客户端服务/slot 契约变化而需适配。
-`test/alignment.test.js` 的 `RELEASE` 常量记录本基线，迁移时改这一处并同步本节；该 lane 一次只校验一个版本。
+针对 DSH desktop 的 web client 开发与测试，已验证基线 **`dsh-v0.2.3-alpha.2`**（`client-ui-slots` /
+`client-ui-sidebar` / `client-ui-workspace` / `client-ui-session-status` 的 `0.2.3-alpha.2` 契约）。
+`engines.dsh` 与全部 `@deepseek-ai/dsh-*` peer 范围固定为 `>=0.2.3-alpha.2 <0.3.0`（`<0.3.0-0`）：
+低于 0.2.3-alpha.2 的宿主会拒绝加载本插件，避免旧 DSH 在升级插件后被新客户端契约影响；
+上限排除 0.3.0-alpha.*。`test/alignment.test.js` 的 `RELEASE` 常量记录本基线，迁移时改这一处并同步本节；
+该 lane 一次只校验一个版本。
 
-## 与官方会话区的关系（0.1.7 已知取舍）
+## 与官方会话区的关系（0.2.3-alpha.2 已知取舍）
 
-`sidebar.workspaces` 是**排他**的单占位 cell：占位期间由本插件渲染整个会话区，官方
-`WorkspaceBrowser` 不再渲染。它的 5 个子槽由官方注册项声明，遮蔽者无法重新声明，因此启用期间
-以下贡献**不会出现**：
+`sidebar.workspaces` 是**排他**的单占位 cell（`kind: 'single'`，最低 priority 渲染）：占位期间由本插件
+渲染整个会话区，官方 `WorkspaceBrowser` 不再渲染。它的子槽由官方注册项声明；0.2.3-alpha.2 的
+`ui-slots` 有两条硬约束，把「遮蔽者转发这些子槽」这条路关死：
+
+- `ctx.slots.register` 遇到同名子槽已声明时抛 `slot "…" is already declared`——官方注册项已经声明了
+  那 5 个子槽，遮蔽者再声明一次会直接失败；
+- 组件拿到的 `renderSlot` 只覆盖**本注册项自己声明的** children，越界调用抛 `SlotOwnershipError`。
+
+因此以下贡献在本插件启用期间**不会出现**：
 
 | 子槽 | 缺失的内容 |
 |---|---|
-| `sidebar.workspaces.session.menu.item` | 官方 5 条菜单（本插件自实现等价菜单）+ **第三方**注册的菜单项 |
+| `sidebar.workspaces.session.menu.item` | 官方菜单行（本插件自实现等价菜单）+ **第三方**注册的菜单项 |
 | `sidebar.workspaces.session.row.action` | 官方行内悬停按钮 + 第三方的 |
-| `sidebar.session.row.leading` / `.hover` | 官方 `ui-schedule` 的定时任务标记与列表（**暂无等价实现**） |
+| `sidebar.session.row.leading` / `.trailing` / `.hover` | 官方的定时任务标记、`ui-schedule` 列表、第三方行内装饰（0.2.3-alpha.2 新增 `trailing` 座位） |
 | `sidebar.workspaces.directoryFlow` | 官方内嵌目录选择流；本插件改用宿主 `uiWorkspace.pickDirectory` 提供等价的「添加工作区」入口 |
 
-停用或卸载插件后这些贡献立即恢复。
+停用或卸载插件后这些贡献立即恢复。这也是本次不做「行内座位复用」的原因：不是没做，而是
+单值 slot 的运行时契约不允许遮蔽者转发子槽。
 
 ## 前置条件
 

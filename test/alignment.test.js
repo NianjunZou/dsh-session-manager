@@ -29,7 +29,7 @@ const code = readFileSync(new URL('../client/client.js', import.meta.url), 'utf8
  * compatibility note whenever the maintained baseline moves; the lane verifies
  * one release at a time by design.
  */
-const RELEASE = '0.2.2-rc.5'
+const RELEASE = '0.2.3-alpha.2'
 
 const skip = source === undefined
   ? 'set DSH_SOURCE=<dsh checkout> to run the exact-source alignment lane'
@@ -129,12 +129,12 @@ function inRange(version, lower, upper) {
 test('the claimed DSH release is the checkout under test', { skip }, () => {
   // The declared range must *cover* the release we verified against.
   const range = pkg.peerDependencies['@deepseek-ai/dsh-client-ui-slots']
-  assert.match(range, /^>=0\.2\.0-alpha\.0 <0\.3\.0-0$/)
+  assert.match(range, /^>=0\.2\.3-alpha\.2 <0\.3\.0-0$/)
   const slots = workspacePackages().get('@deepseek-ai/dsh-client-ui-slots')
   assert.ok(slots, 'the checkout must contain the slots package')
   assert.equal(slots.manifest.version, RELEASE)
   // A range that covers the release must also be the version we write down.
-  assert.match(pkg.peerDependencies['@deepseek-ai/dsh-client-ui-slots'], /0\.2\.0-alpha\.0/)
+  assert.match(pkg.peerDependencies['@deepseek-ai/dsh-client-ui-slots'], /0\.2\.3-alpha\.2/)
 })
 
 test('every declared client inject row resolves to a real package', { skip }, () => {
@@ -158,7 +158,7 @@ test('every peer range accepts the checkout it claims to support', { skip }, () 
       continue
     }
     assert.equal(found.manifest.version, RELEASE, `${name} version moved`)
-    assert.equal(range, '>=0.2.0-alpha.0 <0.3.0-0', `${name} range changed`)
+    assert.equal(range, '>=0.2.3-alpha.2 <0.3.0-0', `${name} range changed`)
   }
 })
 
@@ -229,8 +229,11 @@ test('the hooks and primitives we bind are still exported', { skip }, () => {
   const stateDot = read('packages/client/ui-primitives/src/StateDot.tsx')
   assert.match(stateDot, /export type StateDotState = 'done' \| 'warning' \| 'ongoing' \| 'error' \| 'idle'/)
   const session = read('packages/client/ui-session/src/client/index.ts')
-  for (const hook of ['useSessions', 'useSessionStatus']) {
-    assert.ok(session.includes(hook), `${hook} is no longer published by ui-session`)
+  assert.ok(session.includes('useSessions'), 'useSessions is no longer published by ui-session')
+  // 0.2.3-alpha.2 moved the status table (and its root hook) into ui-session-status.
+  const statusClient = read('packages/client/ui-session-status/src/client/index.ts')
+  for (const hook of ['useSessionStatus', 'sessionStatus']) {
+    assert.ok(statusClient.includes(hook), `${hook} is no longer published by ui-session-status`)
   }
   const workspace = read('packages/client/ui-workspace/src/client/index.ts')
   assert.match(workspace, /useWorkspaces: SnapshotSelectorHook<WorkspaceSnapshot>/,
@@ -257,7 +260,7 @@ test('the state tokens we paint with are the ones the primitives define', { skip
 })
 
 test('the status and projection fields we read are still published', { skip }, () => {
-  const status = read('packages/client/ui-session/src/client/index.ts')
+  const status = read('packages/client/ui-session-status/src/client/status.ts')
   for (const field of ['running', 'pendingInteraction', 'completionUnread']) {
     assert.ok(status.includes(field), `SessionStatus.${field} is gone`)
   }
@@ -288,7 +291,7 @@ test('the job roster shape we fold is unchanged', { skip }, () => {
   const jobsClient = read('packages/client/ui-jobs/src/client/index.ts')
   assert.match(jobsClient, /inject = \[\s*'jobs'/)
   assert.match(jobsClient, /hooks: \{ jobs: ctx\.jobs\.state \}/)
-  const jobList = read('packages/client/ui-jobs/src/client/JobListAction.tsx')
+  const jobList = read('packages/client/ui-jobs/src/client/JobsSection.tsx')
   assert.match(jobList, /useJobs\(state => state\.rows\[sessionId\]\)/)
   // The roster is materialized per watched session, so a surface that folds
   // `rows` without opening a watch sees an empty roster forever. The call this
@@ -319,6 +322,26 @@ test('the folder design host assumptions still hold', { skip }, () => {
   assert.match(store, /localStorage\.setItem\(name, JSON\.stringify\(state\)\)/)
   const compatibility = read('packages/boot/app-boot/src/plugin-compatibility.ts')
   assert.match(compatibility, /includePrerelease: true/)
+})
+
+test('the native row seats this plugin forwards still exist with the same kinds', { skip }, () => {
+  // The occupant declares these children itself (0.2.3-alpha.2), so a rename or
+  // kind change in the checkout means every foreign contribution stops mounting.
+  const contract = read('packages/client/ui-workspace/src/client/contract/slots.ts')
+  const expected = [
+    ['sidebar.session.row.leading', /inline: true/],
+    ['sidebar.session.row.trailing', /inline: true/],
+    ['sidebar.session.row.hover', null],
+    ['sidebar.workspaces.session.row.action', null],
+  ]
+  for (const [seat, extra] of expected) {
+    const at = contract.indexOf(`'${seat}': { kind: 'list'`)
+    assert.notEqual(at, -1, `${seat} is no longer a list seat in ui-workspace`)
+    if (extra !== null) {
+      const body = contract.slice(at, at + 200)
+      assert.match(body, extra, `${seat} lost its inline declaration`)
+    }
+  }
 })
 
 test('the peer range covers the checkout and excludes the next minor prerelease', { skip }, () => {
