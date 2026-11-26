@@ -39,6 +39,9 @@ const {
   IconEllipsisOutlineRegular, IconChevronsUpDownOutlineRegular, IconClockOutlineRegular,
   IconArchiveOffOutlineRegular, IconArchiveCheckOutlineRegular, IconQueueOutlineRegular,
   IconCheckOutlineRegular, IconCheckCircleOutlineRegular,
+  // The takeover footer toggles between pause and play: both are rendered, so an
+  // omission here is a runtime ReferenceError in the footer action entry.
+  IconPauseOutlineRegular, IconPlayOutlineRegular,
 } = primitives
 const h = React.createElement
 const { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } = React
