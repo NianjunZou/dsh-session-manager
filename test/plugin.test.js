@@ -65,7 +65,7 @@ test('dsh.client.inject declares exactly the non-seed modules the bundle require
   )
   assert.deepEqual([...declared].sort(), [...required].sort())
   assert.match(pkg.peerDependencies.react, /^\^18/)
-  assert.match(pkg.peerDependencies['@deepseek-ai/dsh-client-ui-slots'], /0\.2\.3-alpha\.2/)
+  assert.match(pkg.peerDependencies['@deepseek-ai/dsh-client-ui-slots'], /0\.2\.3-alpha\.3/)
 })
 
 test('every required cordis service is actually used by the plugin', () => {

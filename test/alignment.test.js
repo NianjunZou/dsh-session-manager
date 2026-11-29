@@ -29,7 +29,7 @@ const code = readFileSync(new URL('../client/client.js', import.meta.url), 'utf8
  * compatibility note whenever the maintained baseline moves; the lane verifies
  * one release at a time by design.
  */
-const RELEASE = '0.2.3-alpha.2'
+const RELEASE = '0.2.3-alpha.3'
 
 const skip = source === undefined
   ? 'set DSH_SOURCE=<dsh checkout> to run the exact-source alignment lane'
@@ -129,12 +129,12 @@ function inRange(version, lower, upper) {
 test('the claimed DSH release is the checkout under test', { skip }, () => {
   // The declared range must *cover* the release we verified against.
   const range = pkg.peerDependencies['@deepseek-ai/dsh-client-ui-slots']
-  assert.match(range, /^>=0\.2\.3-alpha\.2 <0\.3\.0-0$/)
+  assert.match(range, /^>=0\.2\.3-alpha\.3 <0\.3\.0-0$/)
   const slots = workspacePackages().get('@deepseek-ai/dsh-client-ui-slots')
   assert.ok(slots, 'the checkout must contain the slots package')
   assert.equal(slots.manifest.version, RELEASE)
   // A range that covers the release must also be the version we write down.
-  assert.match(pkg.peerDependencies['@deepseek-ai/dsh-client-ui-slots'], /0\.2\.3-alpha\.2/)
+  assert.match(pkg.peerDependencies['@deepseek-ai/dsh-client-ui-slots'], /0\.2\.3-alpha\.3/)
 })
 
 test('every declared client inject row resolves to a real package', { skip }, () => {
@@ -158,7 +158,7 @@ test('every peer range accepts the checkout it claims to support', { skip }, () 
       continue
     }
     assert.equal(found.manifest.version, RELEASE, `${name} version moved`)
-    assert.equal(range, '>=0.2.3-alpha.2 <0.3.0-0', `${name} range changed`)
+    assert.equal(range, '>=0.2.3-alpha.3 <0.3.0-0', `${name} range changed`)
   }
 })
 
@@ -190,7 +190,7 @@ test('the child slots we intentionally orphan still exist where we say they do',
   }
   // A shadowing entry cannot re-declare them: the registry throws on a child
   // that is already declared, which is why the README documents the orphaning.
-  const slots = read('packages/client/ui-slots/src/index.ts')
+  const slots = read('packages/client/ui-slots/src/client/index.ts')
   assert.match(slots, /is already declared \(by/)
 })
 
@@ -222,11 +222,11 @@ test('every host service method we call exists with the arity we use', { skip },
 })
 
 test('the hooks and primitives we bind are still exported', { skip }, () => {
-  const primitives = read('packages/client/ui-primitives/src/index.ts')
+  const primitives = read('packages/client/ui-primitives/src/client/index.ts')
   for (const exported of ['StateDot', 'Menu', 'Modal']) {
     assert.ok(new RegExp(`export \\{[^}]*\\b${exported}\\b`).test(primitives), `${exported} is gone`)
   }
-  const stateDot = read('packages/client/ui-primitives/src/StateDot.tsx')
+  const stateDot = read('packages/client/ui-primitives/src/client/StateDot.tsx')
   assert.match(stateDot, /export type StateDotState = 'done' \| 'warning' \| 'ongoing' \| 'error' \| 'idle'/)
   const session = read('packages/client/ui-session/src/client/index.ts')
   assert.ok(session.includes('useSessions'), 'useSessions is no longer published by ui-session')
@@ -241,7 +241,7 @@ test('the hooks and primitives we bind are still exported', { skip }, () => {
 })
 
 test('the state tokens we paint with are the ones the primitives define', { skip }, () => {
-  const css = read('packages/client/ui-primitives/src/StateDot.module.css')
+  const css = read('packages/client/ui-primitives/src/client/StateDot.module.css')
   for (const token of ['state-success-primary', 'state-warn-primary', 'state-error-primary', 'state-idle-primary']) {
     assert.ok(css.includes(`--dsw-alias-${token}`), `${token} is no longer used by StateDot`)
   }
@@ -311,13 +311,13 @@ test('the locale registration shape we use is the documented one', { skip }, () 
 })
 
 test('the folder design host assumptions still hold', { skip }, () => {
-  const menu = read('packages/client/ui-primitives/src/Menu.tsx')
+  const menu = read('packages/client/ui-primitives/src/client/Menu.tsx')
   assert.match(menu, /submenu\?: readonly MenuEntry\[\]/)
-  const icons = read('packages/client/ui-primitives/src/icons/index.tsx')
+  const icons = read('packages/client/ui-primitives/src/client/icons/index.tsx')
   for (const icon of ['IconCheckOutlineRegular', 'IconFolderOpenOutlineRegular']) {
     assert.ok(icons.includes(icon), `${icon} is gone`)
   }
-  const store = read('packages/client/store/src/index.ts')
+  const store = read('packages/client/store/src/client/index.ts')
   assert.match(store, /persist\?: \{ name: string \}/)
   assert.match(store, /localStorage\.setItem\(name, JSON\.stringify\(state\)\)/)
   const compatibility = read('packages/boot/app-boot/src/plugin-compatibility.ts')

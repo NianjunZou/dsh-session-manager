@@ -109,9 +109,9 @@ DSH 客户端对"会话失败"没有权威信号：`SessionStatus` 只有 `runni
 
 ## 兼容性
 
-针对 DSH desktop 的 web client 开发与测试，已验证基线 **`dsh-v0.2.3-alpha.2`**（`client-ui-slots` /
-`client-ui-sidebar` / `client-ui-workspace` / `client-ui-session-status` 的 `0.2.3-alpha.2` 契约）。
-`engines.dsh` 与全部 `@deepseek-ai/dsh-*` peer 范围固定为 `>=0.2.3-alpha.2 <0.3.0`（`<0.3.0-0`）：
+针对 DSH desktop 的 web client 开发与测试，已验证基线 **`dsh-v0.2.3-alpha.3`**（`client-ui-slots` /
+`client-ui-sidebar` / `client-ui-workspace` / `client-ui-session-status` 的 `0.2.3-alpha.3` 契约）。
+`engines.dsh` 与全部 `@deepseek-ai/dsh-*` peer 范围固定为 `>=0.2.3-alpha.3 <0.3.0`（`<0.3.0-0`）：
 低于 0.2.3-alpha.2 的宿主会拒绝加载本插件，避免旧 DSH 在升级插件后被新客户端契约影响；
 上限排除 0.3.0-alpha.*。`test/alignment.test.js` 的 `RELEASE` 常量记录本基线，迁移时改这一处并同步本节；
 该 lane 一次只校验一个版本。

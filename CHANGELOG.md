@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.5.1 - 2026-11-29
+
+### 版本与兼容
+
+- **绑定 DSH `0.2.3-alpha.3`**：`engines.dsh` 与全部 `@deepseek-ai/dsh-*` peer 范围改为
+  `>=0.2.3-alpha.3 <0.3.0-0`，低于该版本的宿主不再加载本插件。
+- **对齐 lane 跟随 0.2.3-alpha.3 的 Client 包重构**：`ui-slots`、`ui-primitives`、`ui-dockkit`、
+  `client-store` 的导出与样式迁到 `src/client/`，lane 读取路径同步（`ui-slots/src/client/index.ts`、
+  `ui-primitives/src/client/{index.ts,StateDot.tsx,StateDot.module.css,Menu.tsx,icons/index.tsx}`、
+  `client-store/src/client/index.ts`）。这些包的 `/client` 导出值未变，插件运行时代码不需要改。
+
 ## 0.5.0 - 2026-11-26
 
 ### 版本与兼容（破坏性：更低的宿主不再加载）
