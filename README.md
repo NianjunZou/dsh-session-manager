@@ -162,14 +162,14 @@ DSH 客户端对"会话失败"没有权威信号：`SessionStatus` 只有 `runni
 
 从 npm 安装：`dsh plugin --profile <profile> add @pianner/dsh-session-manager`，并在 `dsh.profile.bundles` 中加入 `@pianner/dsh-session-manager`，重启 DSH。也可 clone 本仓库（或使用 `.tgz`）做本地开发安装。完整步骤见 [`docs/DEPLOY.md`](docs/DEPLOY.md)。
 
-本仓库源码版本是 **0.4.1**。发布清单见
+本仓库源码版本是 **0.5.2**。发布清单见
 [`docs/DEPLOY.md`](docs/DEPLOY.md)，验收记录见 [`docs/ACCEPTANCE-0.2.0.md`](docs/ACCEPTANCE-0.2.0.md)。
 
 ## 开发与验证
 
 ```bash
 npm run build         # 由 src/client/{core,body}.js 生成 client/client.js（单文件 client 入口）
-npm test              # 152 条 lane；未设 DSH_SOURCE 时 13 条 alignment 自跳过
+npm test              # 222 条 lane；未设 DSH_SOURCE 时 13 条 alignment 自跳过
 npm run verify        # build + node --check + npm test + 插件契约检查
 DSH_SOURCE=<dsh-checkout> npm run verify:align   # 对着宿主源码校验 slot / Menu / StateDot / 图标 / API
 ```
