@@ -208,6 +208,11 @@ test('every host service method we call exists with the arity we use', { skip },
   assert.match(navigation, /pickDirectory\(\): Promise<string \| null>/)
   const controller = read('packages/api/workspace-controller/src/client/service.ts')
   assert.match(controller, /create\(input: \{ path: string \}\): Promise<WorkspaceView>/)
+  // Renaming a workspace is a service call too: title ownership (blank,
+  // duplicate) stays in the Host, and the dialog awaits it so the reason can be
+  // shown instead of closing on a write the list never received.
+  assert.match(controller, /rename\(workspaceId: WorkspaceId, title: string\): Promise<WorkspaceView>/)
+  assert.match(code, /ctx\.workspaces\.rename\(workspaceId, title\)/)
   // Search and paging read two published facts: the bounded host search and the
   // result cap the browser must honour.
   const sessionService = read('packages/api/session-controller/src/client/sessions/service.ts')
@@ -223,7 +228,7 @@ test('every host service method we call exists with the arity we use', { skip },
 
 test('the hooks and primitives we bind are still exported', { skip }, () => {
   const primitives = read('packages/client/ui-primitives/src/index.ts')
-  for (const exported of ['StateDot', 'Menu', 'Modal']) {
+  for (const exported of ['StateDot', 'Menu', 'Modal', 'Toast']) {
     assert.ok(new RegExp(`export \\{[^}]*\\b${exported}\\b`).test(primitives), `${exported} is gone`)
   }
   const stateDot = read('packages/client/ui-primitives/src/StateDot.tsx')
@@ -235,6 +240,18 @@ test('the hooks and primitives we bind are still exported', { skip }, () => {
   const workspace = read('packages/client/ui-workspace/src/client/index.ts')
   assert.match(workspace, /useWorkspaces: SnapshotSelectorHook<WorkspaceSnapshot>/,
     'useWorkspaces is no longer published by ui-workspace')
+})
+
+test('the sidebar foot seat still tells its occupant how wide the sidebar is', { skip }, () => {
+  // The labeled takeover button is only legitimate while the owner hands the
+  // occupant the column state; without it the rail would try to render text.
+  const sidebar = read('packages/client/ui-sidebar/src/client/SidebarRoot.tsx')
+  assert.match(sidebar, /renderSlot\('sidebar\.footer\.action', \{ wide \}\)/)
+  const contract = read('packages/client/ui-sidebar/src/client/contract/slots.ts')
+  const start = contract.indexOf('interface SidebarFooterActionOwnerProps')
+  assert.notEqual(start, -1, 'the footer seat stopped declaring its owner props')
+  const body = contract.slice(start, contract.indexOf('}', start))
+  assert.match(body, /wide: boolean/, 'the footer occupant no longer learns the sidebar width')
 })
 
 test('the state tokens we paint with are the ones the primitives define', { skip }, () => {

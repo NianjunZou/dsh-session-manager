@@ -164,7 +164,7 @@ function loadBundle() {
       const marker = name => props => ({ type: `stub-${name}`, props: props || {}, children: [] })
       const base = {
         StateDot: marker('statedot'), Menu: marker('menu'), Modal: marker('modal'),
-        SettingsForm: marker('settings-form'),
+        SettingsForm: marker('settings-form'), Toast: marker('toast'),
       }
       // Every `Icon*` export is one marker component, so the lane can tell a
       // real icon seat from a text glyph.
@@ -297,6 +297,7 @@ function applyPlugin({ withJobs = true, configForms = undefined, remote = undefi
     workspaces: {
       insertSessionBefore: (w, s, before) => calls.push(['insertSessionBefore', w, s, before]),
       insertBefore: (w, before) => calls.push(['insertBefore', w, before]),
+      rename: (w, title) => { calls.push(['renameWorkspace', w, title]); return Promise.resolve({}) },
       create: input => { calls.push(['createWorkspace', input.path]); return Promise.resolve({}) },
       // A class instance like the Host source: its methods need `this`.
       list: new (class {
@@ -2111,6 +2112,95 @@ test('yielding disposes the region and the footer action takes it back', () => {
   assert.equal(regions().length, 0, 'yielding removes the workspace registration')
   footer.options.inject().setTakeover(true)
   assert.equal(regions().length, 1, 'taking over again restores the registration')
+})
+
+test('a workspace with no session keeps its header, create seat and rename entry', () => {
+  const applied = applyPlugin()
+  const data = fixtures()
+  const workspaces = {
+    ...data.workspaces,
+    items: [...data.workspaces.items, { workspaceId: 'w3', title: 'empty', path: '/tmp/empty', sessionIds: [] }],
+  }
+  const region = renderRegion(applied, { useWorkspaces: selector => selector(workspaces) })
+  let group = null
+  walk(region.tree, node => { if (node.props?.['data-dsm-group'] === 'w3') group = node })
+  // The Host registry lists it, so the list must show it: otherwise the created
+  // workspace has no reachable "new session" seat anywhere in this view.
+  assert.ok(group, 'the empty workspace renders as a group')
+  assert.ok(textsOf(group).includes('empty'), 'the workspace title is shown')
+  const seats = []
+  walk(group, node => { if (node.props?.['aria-label'] === 'action.newSession') seats.push(node) })
+  assert.equal(seats.length, 1, 'the header carries the new-session seat')
+  const emptyLines = nodesWithClass(group, 'dsm-empty-row')
+  assert.equal(emptyLines.length, 1, 'the empty block says so instead of looking broken')
+  assert.deepEqual(textsOf(emptyLines[0]), ['empty.workspace'])
+  let menu = null
+  walk(group, node => {
+    const items = node.type === 'stub-menu' ? node.props?.items || [] : []
+    if (items.some(item => item.id === 'rename' && item.label === 'menu.renameWorkspace')) menu = node
+  })
+  assert.ok(menu, 'the workspace header carries the rename entry')
+})
+
+test('the workspace menu opens the rename dialog and the face renames through the host', async () => {
+  const applied = applyPlugin()
+  const region = renderRegion(applied)
+  let menu = null
+  walk(region.tree, node => {
+    const items = node.type === 'stub-menu' ? node.props?.items || [] : []
+    if (items.some(item => item.id === 'rename' && item.label === 'menu.renameWorkspace')) menu = node
+  })
+  menu.props.onSelect('rename')
+  const tree = region.render().tree
+  let modal = null
+  walk(tree, node => { if (node.type === 'stub-modal') modal = node })
+  assert.equal(modal?.props?.title, 'dialog.renameWorkspaceTitle', 'the dialog is the workspace one')
+  // The dialog writes through the Host service with Host identities; a rejected
+  // rename keeps the dialog open (the dialog lane drives the rejection).
+  await applied.injected.renameWorkspace('w1', 'renamed')
+  assert.deepEqual(plain(applied.calls.filter(call => call[0] === 'renameWorkspace')),
+    [['renameWorkspace', 'w1', 'renamed']])
+})
+
+test('the sidebar foot names itself when wide and hints once after yielding', () => {
+  const applied = applyPlugin()
+  const footer = applied.registrations.find(entry => entry.options.name === 'sidebar.footer.action')
+  const face = footer.options.inject()
+  const renderFooter = wide => applied.react.render(footer.Component, { wide, t: key => key, ...face }).tree
+  const toasts = (tree) => {
+    const found = []
+    walk(tree, node => { if (node.type === 'stub-toast') found.push(node) })
+    return found
+  }
+  const wide = renderFooter(true)
+  let button = null
+  walk(wide, node => { if (node.props?.className === 'dsm-takeover') button = node })
+  assert.equal(button.props['data-wide'], 'true')
+  // The wide sidebar names the way back in words instead of a lone icon.
+  assert.deepEqual(textsOf(wide), ['toggle.yield'])
+  const rail = renderFooter(false)
+  assert.deepEqual(textsOf(rail), [], 'the 56px rail renders the icon only')
+  let railButton = null
+  walk(rail, node => { if (node.props?.className === 'dsm-takeover') railButton = node })
+  assert.equal(railButton.props.title, 'toggle.yield', 'the tooltip still names the action')
+  // Yielding once says where the switch went; the button itself flips.
+  button.props.onClick()
+  const yielded = renderFooter(true)
+  assert.deepEqual(textsOf(yielded), ['toggle.resume'])
+  assert.equal(toasts(yielded).length, 1)
+  assert.equal(toasts(yielded)[0].props.text, 'toggle.hint')
+  toasts(yielded)[0].props.onDone()
+  const quiet = renderFooter(true)
+  assert.equal(toasts(quiet).length, 0)
+  let again = null
+  walk(quiet, node => { if (node.props?.className === 'dsm-takeover') again = node })
+  again.props.onClick()
+  const back = renderFooter(true)
+  let claimed = null
+  walk(back, node => { if (node.props?.className === 'dsm-takeover') claimed = node })
+  claimed.props.onClick()
+  const second = renderFooter(true)
+  assert.equal(toasts(second).length, 0, 'the hint is shown once per profile')
 })
 
 test('filing a row into a folder keeps that folder other sessions', () => {

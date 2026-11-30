@@ -29,7 +29,9 @@ const React = require('react')
 const primitives = require('@deepseek-ai/dsh-client-ui-primitives')
 
 const {
-  StateDot, Menu, Modal, SettingsForm,
+  // `Toast` is the shell's own transient banner: it portals to the body, so the
+  // one-time hint after yielding is not clipped by the sidebar foot.
+  StateDot, Menu, Modal, SettingsForm, Toast,
   // The shipped icon set: text glyphs read as a different weight and baseline
   // than every other affordance in the shell, which is what makes a region
   // look foreign.
@@ -230,6 +232,36 @@ function autoArchiveStore(require) {
   } catch {
     return observable(AUTO_ARCHIVE_INIT)
   }
+}
+
+/** Namespaced key for the one-time "where the switch went" marker. */
+const RESUME_HINT_KEY = 'dsh-plugin:dsh-session-manager:resume-hint'
+
+/**
+ * The one-time resume hint marker.
+ *
+ * Persisted next to the takeover choice so a second yield never repeats the
+ * banner. A store that cannot persist degrades to "not shown yet", which only
+ * repeats a hint.
+ * @param {Function} require - the module loader's resolve function.
+ * @returns {object} the hint store (`{ shown: boolean }`).
+ */
+function resumeHintStore(require) {
+  try {
+    const { createSnapshotStore } = require('@deepseek-ai/dsh-client-store')
+    return createSnapshotStore({ shown: false }, { persist: { name: RESUME_HINT_KEY } })
+  } catch {
+    return observable({ shown: false })
+  }
+}
+
+/**
+ * Whether the resume hint was already shown in this profile.
+ * @param {unknown} raw - the stored value.
+ * @returns {boolean} true once the banner has been shown.
+ */
+function readResumeHint(raw) {
+  return raw?.shown === true
 }
 
 /** Plugin row id whose Host Config the settings form edits. */
@@ -609,6 +641,8 @@ const zh = {
   'menu.pin': '置顶会话',
   'menu.unpin': '取消置顶',
   'menu.rename': '重命名',
+  'menu.renameWorkspace': '重命名工作区',
+  'menu.workspace': '工作区操作',
   'menu.fork': '分叉会话',
   'menu.review': '加入待回看',
   'menu.unreview': '移出待回看',
@@ -633,6 +667,7 @@ const zh = {
   'view.yield': '回到官方会话区',
   'toggle.yield': '暂停接管，回到官方会话区',
   'toggle.resume': '启用会话管理器',
+  'toggle.hint': '已切回官方会话区，点左下角的 ▶ 可重新启用会话管理器',
   'view.autoArchiveOff': '不自动归档',
   'view.autoArchiveDays': '{n} 天未活动',
   'view.autoArchiveDaysCount': '{n} 天未活动（将归档 {count} 个）',
@@ -669,6 +704,10 @@ const zh = {
   'config.pageSize.12': '12 行',
   'config.reset': '恢复默认',
   'config.note': '设置保存在宿主设置文档里；保存后立即生效，不需要重启。',
+  'config.takeover': '接管左侧会话区',
+  'config.takeoverHint': '关闭后左侧回到官方会话区；随时可以在这里或侧栏左下角重新启用。',
+  'config.takeoverOn': '接管中',
+  'config.takeoverOff': '已回到官方会话区',
   'config.loading': '正在读取配置…',
   'config.unavailable': '宿主当前没有提供这份配置。',
   'config.readonly': '当前设置文档只读。',
@@ -676,9 +715,13 @@ const zh = {
   'config.saving': '保存中…',
   'config.saveFailed': '保存未生效，请重试。',
   'dialog.renameTitle': '重命名会话',
+  'dialog.renameWorkspaceTitle': '重命名工作区',
   'rename.presetGone': '无法重命名：该会话的 Agent 预设「{preset}」已不在当前 profile 中，宿主无法恢复它。请恢复该预设后再试。',
   'rename.resumeFailed': '无法重命名：宿主恢复该会话失败（详情见下方原文）。',
+  'rename.workspaceConflict': '已有同名工作区「{name}」，请换一个名称。',
+  'rename.workspaceBlank': '工作区名称不能为空，请填写一个名称。',
   'dialog.nameLabel': '会话名称',
+  'dialog.workspaceNameLabel': '工作区名称',
   'dialog.save': '保存',
   'dialog.cancel': '取消',
   'dialog.close': '关闭',
@@ -694,6 +737,7 @@ const zh = {
   'priority.p4': 'P4 · 参考',
   'notice.copyFailed': '无法写入剪贴板',
   'empty.none': '暂无会话',
+  'empty.workspace': '暂无会话，点右侧 + 新建',
   'view.priority': '优先级视图',
   'view.priorityExit': '退出优先级视图',
   'view.review': '待回看 {n}',
@@ -815,6 +859,8 @@ const en = {
   'menu.pin': 'Pin session',
   'menu.unpin': 'Unpin session',
   'menu.rename': 'Rename',
+  'menu.renameWorkspace': 'Rename workspace',
+  'menu.workspace': 'Workspace actions',
   'menu.fork': 'Fork session',
   'menu.review': 'Review later',
   'menu.unreview': 'Remove from review later',
@@ -839,6 +885,7 @@ const en = {
   'view.yield': 'Back to the shipped session list',
   'toggle.yield': 'Pause takeover and restore the shipped list',
   'toggle.resume': 'Enable the session manager',
+  'toggle.hint': 'Back on the shipped session list. Press ▶ at the bottom left to enable the session manager again.',
   'view.autoArchiveOff': 'Off',
   'view.autoArchiveDays': 'After {n} idle days',
   'view.autoArchiveDaysCount': 'After {n} idle days ({count} would be archived)',
@@ -875,6 +922,10 @@ const en = {
   'config.pageSize.12': '12 rows',
   'config.reset': 'Reset to default',
   'config.note': 'Saved in the host settings document; applies immediately, no restart needed.',
+  'config.takeover': 'Take over the sidebar list',
+  'config.takeoverHint': 'Turning it off restores the shipped list; re-enable it here or from the sidebar foot.',
+  'config.takeoverOn': 'Taken over',
+  'config.takeoverOff': 'Shipped list restored',
   'config.loading': 'Reading configuration…',
   'config.unavailable': 'The host does not serve this configuration.',
   'config.readonly': 'This settings document is read-only.',
@@ -882,9 +933,13 @@ const en = {
   'config.saving': 'Saving…',
   'config.saveFailed': 'The save did not apply; try again.',
   'dialog.renameTitle': 'Rename session',
+  'dialog.renameWorkspaceTitle': 'Rename workspace',
   'rename.presetGone': 'Cannot rename: this session records agent preset “{preset}”, which this profile no longer mounts, so the host cannot resume it. Restore the preset and try again.',
   'rename.resumeFailed': 'Cannot rename: the host failed to resume this session (details below).',
+  'rename.workspaceConflict': 'A workspace named “{name}” already exists. Pick another name.',
+  'rename.workspaceBlank': 'A workspace name cannot be blank.',
   'dialog.nameLabel': 'Session name',
+  'dialog.workspaceNameLabel': 'Workspace name',
   'dialog.save': 'Save',
   'dialog.cancel': 'Cancel',
   'dialog.close': 'Close',
@@ -900,6 +955,7 @@ const en = {
   'priority.p4': 'P4 · reference',
   'notice.copyFailed': 'Could not write to the clipboard',
   'empty.none': 'No sessions',
+  'empty.workspace': 'No sessions yet — press + to start one',
   'view.priority': 'Priority view',
   'view.priorityExit': 'Leave priority view',
   'view.review': 'Review later ({n})',
@@ -963,6 +1019,9 @@ const css = `
 .dsm-takeover{display:inline-flex;align-items:center;justify-content:center;box-sizing:border-box;width:28px;height:28px;flex:none;padding:0;border:0;border-radius:var(--dsw-radius-sm);background:transparent;color:var(--dsw-alias-label-secondary);cursor:pointer}
 .dsm-takeover:hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}
 .dsm-takeover:focus-visible{outline:2px solid var(--dsw-alias-focus-ring);outline-offset:-2px}
+.dsm-takeover-seat{display:flex;flex-direction:column;align-items:center;flex:none;width:100%;min-width:0;padding:0 4px;box-sizing:border-box}
+.dsm-takeover[data-wide='true']{width:100%;justify-content:flex-start;gap:6px;padding:0 8px;border-radius:var(--dsw-radius-md)}
+.dsm-takeover-label{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:13px;line-height:18px;text-align:left}
 .dsm-head-action{display:inline-flex;align-items:center;justify-content:center;box-sizing:border-box;width:26px;height:26px;flex:0 0 26px;padding:0;border:0;border-radius:var(--dsw-radius-sm);background:transparent;color:var(--dsw-alias-label-secondary);cursor:pointer}
 .dsm-head-action:hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}
 .dsm-head-action:focus-visible{outline:2px solid var(--dsw-alias-focus-ring);outline-offset:-2px}
@@ -1038,6 +1097,12 @@ const css = `
  * after the base action rule, which dims every seat in the row to 0. */
 .dsm-workspace-select{opacity:.55}
 .dsm-workspace-action:hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}
+/* The workspace menu is the discoverable route to renaming a workspace, so it
+ * keeps a readable resting opacity instead of appearing only on hover. */
+.dsm-workspace-menu{opacity:.55}
+/* A workspace with no session yet: the header above owns the create seat, this
+ * line is what tells the reader the block is empty rather than broken. */
+.dsm-empty-row{padding:2px 8px 8px 32px;font-size:12px;line-height:18px;color:var(--dsw-alias-label-tertiary)}
 /* The first folder has no strip to host its create button, so the workspace
  * header carries a folder-plus seat. It is only rendered while the workspace
  * has no folders; once one exists, the always-visible strip owns creation. */
@@ -1815,7 +1880,7 @@ const NO_SUBAGENTS = Object.freeze([])
  */
 function Section(props) {
   const {
-    sectionKey, label, path, count, expanded, onToggle, sessions, renderRow,
+    sectionKey, label, path, count, expanded, onToggle, sessions, renderRow, menu, emptyLabel,
     onStart, onNewFolder, newFolderLabel, onSelectMode, selectLabel, selectActive = false,
     drop, dragging,
     onDragStart, onDragOver, onDragEnd,
@@ -1876,6 +1941,7 @@ function Section(props) {
     }),
   },
   h('div', { className: heading ? 'dsm-heading-row' : 'dsm-section-row' }, header,
+    menu ?? null,
     onNewFolder === undefined ? null : h('button', {
       type: 'button',
       className: 'dsm-workspace-action dsm-workspace-folder',
@@ -1907,7 +1973,10 @@ function Section(props) {
       onClick: (event) => { event.stopPropagation(); onStart(sectionKey) },
     }, h(IconPlusOutlineRegular, { size: 14 }))),
   expanded ? h('div', { className: body === undefined ? 'dsm-list' : 'dsm-folder-body' },
-    body === undefined ? page.visible.map(renderRow) : body) : null,
+    body === undefined ? page.visible.map(renderRow) : body,
+    body === undefined && sessions.length === 0 && emptyLabel !== undefined
+      ? h('div', { className: 'dsm-empty-row' }, emptyLabel)
+      : null) : null,
   expanded && body === undefined && showPageControl ? h('button', {
     type: 'button',
     className: 'dsm-overflow',
@@ -1975,6 +2044,44 @@ function FolderSection(props) {
       onClick: () => { if (overflowing) onShowMore(); else onCollapsePage() },
     }, overflowing ? expandLabel(page.hiddenCount) : collapseLabel) : null,
   )
+}
+
+/**
+ * The workspace actions menu.
+ *
+ * A workspace title row used to carry only collapse, the folder seat and the
+ * create seat, so a workspace could not be renamed at all. This is the seat
+ * that names it; the create item stays beside rename because a workspace with
+ * no session yet has the same entry point here.
+ * @param {object} props - rename/create handlers and copy.
+ * @returns {object} the controlled menu.
+ */
+function WorkspaceMenu({ onRename, onNew, renameLabel, newLabel, t }) {
+  const [open, setOpen] = useState(false)
+  return h(Menu, {
+    open,
+    anchor: h('button', {
+      type: 'button',
+      className: 'dsm-workspace-action dsm-workspace-menu',
+      title: t('menu.workspace'),
+      'aria-label': t('menu.workspace'),
+      'aria-haspopup': 'menu',
+      onClick: (event) => { event.stopPropagation(); setOpen(value => !value) },
+    }, h(IconEllipsisOutlineRegular, { size: 14 })),
+    items: [
+      { id: 'rename', label: renameLabel },
+      { id: 'new', label: newLabel },
+    ],
+    onSelect: (id) => {
+      setOpen(false)
+      if (id === 'rename') onRename()
+      else if (id === 'new') onNew()
+    },
+    onClose: () => setOpen(false),
+    align: 'end',
+    dense: true,
+    portal: true,
+  })
 }
 
 /**
@@ -2097,15 +2204,6 @@ function FolderDialog({ request, folders, reserved, onSubmit, onCancel, t }) {
   ))
 }
 
-/**
- * The sidebar foot action that hands the region back, or takes it again.
- *
- * It lives in a different slot from the region on purpose: while the region is
- * yielded its registration is disposed, so this is the only way back without a
- * reload.
- * @param {object} props - owner share, injected takeover store and copy.
- * @returns {object} the toggle.
- */
 /**
  * The route suffix shared by every model id the session list knows.
  * @param {any} list - `sessions.list` snapshot.
@@ -2567,18 +2665,51 @@ function SessionModelBadge({ sessionId, useSessions, t }) {
   h('span', { className: 'dsm-effort', 'data-default': String(model.effort === undefined) }, model.effort ?? t('effort.default')))
 }
 
-function TakeoverFooterAction({ takeover, setTakeover, t }) {
+/**
+ * The sidebar foot action that hands the region back, or takes it again.
+ *
+ * It lives in a different slot from the region on purpose: while the region is
+ * yielded its registration is disposed, so this is the only way back without a
+ * reload. The wide sidebar names it in words because a bare 16px icon at the
+ * very bottom was effectively undiscoverable.
+ * @param {object} props - owner width, injected takeover/hint stores and copy.
+ * @returns {object} the toggle (plus the one-time hint banner).
+ */
+function TakeoverFooterAction({ takeover, resumeHint, setTakeover, t, wide }) {
   const snapshot = useSyncExternalStore(takeover.subscribe, takeover.getSnapshot)
+  const hintState = useSyncExternalStore(resumeHint.subscribe, resumeHint.getSnapshot)
   const active = readTakeover(snapshot) === 'on'
   const label = active ? t('toggle.yield') : t('toggle.resume')
-  return h('button', {
-    type: 'button',
-    className: 'dsm-takeover',
-    title: label,
-    'aria-label': label,
-    'aria-pressed': String(active),
-    onClick: () => setTakeover(!active),
-  }, h(active ? IconPauseOutlineRegular : IconPlayOutlineRegular, { size: 16 }))
+  const [hint, setHint] = useState(null)
+  const toggle = () => {
+    const next = !active
+    setTakeover(next)
+    // The region unmounts on yield, so the hint cannot live inside it: it is
+    // shown once, from this seat, through the shell's own banner.
+    if (next === false && readResumeHint(hintState) === false) {
+      resumeHint.set({ shown: true })
+      setHint(`hint-${Date.now()}`)
+    }
+  }
+  return h('div', { className: 'dsm-takeover-seat' },
+    h('button', {
+      type: 'button',
+      className: 'dsm-takeover',
+      'data-wide': String(wide === true),
+      title: label,
+      'aria-label': label,
+      'aria-pressed': String(active),
+      onClick: toggle,
+    }, h(active ? IconPauseOutlineRegular : IconPlayOutlineRegular, { size: 16 }),
+    // A bare 16px icon at the sidebar foot was the only way back; the wide
+    // sidebar names it in words, the 56px rail keeps the icon.
+    wide === true ? h('span', { className: 'dsm-takeover-label' }, label) : null),
+    hint === null ? null : h(Toast, {
+      key: hint,
+      text: t('toggle.hint'),
+      holdMs: 5200,
+      onDone: () => setHint(null),
+    }))
 }
 
 /**
@@ -2600,7 +2731,7 @@ function SessionManagerRegion(props) {
   const {
     wide, expandSidebar, useSessions, useWorkspaces, useSessionStatus, useJobs, t,
     open, startSession, pinSession, unpinSession, archiveSession, unarchiveSession,
-    renameSession, forkSession, insertSessionBefore, insertWorkspaceBefore, copyText,
+    renameSession, renameWorkspace, forkSession, insertSessionBefore, insertWorkspaceBefore, copyText,
     pickDirectory, createWorkspace, searchSessions, searchResultLimit, useNotice, clearNotice,
     setPriority, setPriorities, priorityStore, folderStore, folderActions, watchRows, reviewStore, setReviewLater,
     autoArchiveStore, setAutoArchive, archiveMany, setTakeover, reportNotice, pinSessionAsync, unpinSessionAsync,
@@ -3087,7 +3218,11 @@ function SessionManagerRegion(props) {
       return
     }
     if (action === 'rename') {
-      setRename({ sessionId, title: String(byId[sessionId]?.displayTitle || byId[sessionId]?.title || sessionId) })
+      setRename({
+        kind: 'session',
+        sessionId,
+        title: String(byId[sessionId]?.displayTitle || byId[sessionId]?.title || sessionId),
+      })
       return
     }
     if (action === 'moveUp' || action === 'moveDown') {
@@ -3531,6 +3666,22 @@ function SessionManagerRegion(props) {
       sessions: group.sessions,
       renderRow: sessionId => renderRow(sessionId, group.workspaceId, group.sessions),
       body: view === undefined || view === null ? undefined : renderFolderBody(group, view),
+      // A workspace with no session at all is still rendered (see
+      // computeGroups), so it needs its own rename entry and an "empty" line
+      // under the header that already carries the create seat.
+      menu: group.workspaceId === undefined ? undefined : h(WorkspaceMenu, {
+        key: `menu:${group.key}`,
+        renameLabel: t('menu.renameWorkspace'),
+        newLabel: t('action.newSession'),
+        onRename: () => setRename({
+          kind: 'workspace',
+          workspaceId: group.workspaceId,
+          title: String(group.label),
+        }),
+        onNew: () => startSession(group.workspaceId),
+        t,
+      }),
+      emptyLabel: group.sessions.length === 0 ? t('empty.workspace') : undefined,
       // The tree has no chip strip, so the workspace header is the only create
       // seat: it stays for both the first folder and every later one.
       onNewFolder: group.workspaceId === undefined || folderReadonly
@@ -4014,8 +4165,9 @@ function SessionManagerRegion(props) {
       request: rename,
       t,
       onCancel: () => setRename(null),
-      onSubmit: async (sessionId, title) => {
-        await renameSession(sessionId, title)
+      onSubmit: async (target, title) => {
+        if (target.kind === 'workspace') await renameWorkspace(target.workspaceId, title)
+        else await renameSession(target.sessionId, title)
         setRename(null)
       },
     }),
@@ -4037,6 +4189,7 @@ function RenameDialog({ request, onSubmit, onCancel, t }) {
   const [value, setValue] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState(null)
+  const renamingWorkspace = request?.kind === 'workspace'
   useEffect(() => { setValue(request ? request.title : ''); setBusy(false); setError(null) }, [request])
   if (!request) return null
   const submit = async () => {
@@ -4045,7 +4198,7 @@ function RenameDialog({ request, onSubmit, onCancel, t }) {
     setBusy(true)
     setError(null)
     try {
-      await onSubmit(request.sessionId, title)
+      await onSubmit(request, title)
     } catch (reason) {
       // A rejected rename used to leave the dialog looking inert: the host's
       // reason now lands on the form, which is the only place it can be read.
@@ -4057,13 +4210,13 @@ function RenameDialog({ request, onSubmit, onCancel, t }) {
   return h(Modal, {
     open: true,
     onClose: onCancel,
-    title: t('dialog.renameTitle'),
+    title: t(renamingWorkspace ? 'dialog.renameWorkspaceTitle' : 'dialog.renameTitle'),
     closeLabel: t('dialog.close'),
   }, h('form', {
     className: 'dsm-rename-form',
     onSubmit: (event) => { event.preventDefault(); void submit() },
   },
-  h('label', null, t('dialog.nameLabel'),
+  h('label', null, t(renamingWorkspace ? 'dialog.workspaceNameLabel' : 'dialog.nameLabel'),
     h('input', {
       className: 'dsm-rename-input',
       value,
@@ -4072,6 +4225,21 @@ function RenameDialog({ request, onSubmit, onCancel, t }) {
       onChange: event => setValue(event.target.value),
     })),
   error === null ? null : (() => {
+    // A session rename resumes the session, so its failures read as
+    // preset/resume; a workspace rename is refused for a blank or duplicate
+    // title, and the host's message names the title it refused.
+    if (renamingWorkspace) {
+      const failure = explainWorkspaceRenameFailure(error)
+      if (failure.kind === 'conflict' && failure.name !== '') {
+        return h('div', { className: 'dsm-dialog-error', role: 'alert' },
+          t('rename.workspaceConflict', { name: failure.name }),
+          h('div', { className: 'dsm-dialog-detail' }, error))
+      }
+      if (failure.kind === 'blank') {
+        return h('div', { className: 'dsm-dialog-error', role: 'alert' }, t('rename.workspaceBlank'))
+      }
+      return h('div', { className: 'dsm-dialog-error', role: 'alert' }, error)
+    }
     const failure = explainRenameFailure(error)
     const text = failure.kind === 'preset'
       ? t('rename.presetGone', { preset: failure.preset })
@@ -4093,15 +4261,21 @@ function RenameDialog({ request, onSubmit, onCancel, t }) {
  * mutation, and leaving the page (SettingsForm's unmount) drops the draft.
  * The same accepted value is what the sidebar subscribes to, so a save repaints
  * the list without a reload.
- * @param {object} props - `{ t, scope }`.
+ * @param {object} props - `{ t, scope, takeover, setTakeover }`; takeover is
+ *   plugin-owned state and edits it outside the settings document.
  * @returns {object} the form (or its loading line).
  */
-function SessionManagerConfigPage({ t, scope }) {
+function SessionManagerConfigPage({ t, scope, takeover, setTakeover }) {
   // Bind through wrappers: the shared form is a service object and its methods
   // are called with that object as receiver, not as a bare function.
   const subscribe = useCallback(listener => scope.subscribe(listener), [scope])
   const getSnapshot = useCallback(() => scope.getSnapshot(), [scope])
   const snapshot = useSyncExternalStore(subscribe, getSnapshot)
+  // Takeover is plugin-owned state, not part of the settings document: this
+  // switch has to work when that document is read-only, and it is the fallback
+  // path when the sidebar footer seat is unavailable.
+  const takeoverSnapshot = useSyncExternalStore(takeover.subscribe, takeover.getSnapshot)
+  const takeoverOn = readTakeover(takeoverSnapshot) === 'on'
   const accepted = useMemo(() => ({
     ...appearanceOf(snapshot?.value),
     pageSize: pageSizeOf(snapshot?.value),
@@ -4188,6 +4362,16 @@ function SessionManagerConfigPage({ t, scope }) {
       disabled: !writable || saving || isDefaultConfig(staged),
       onClick: () => { setDraft({ ...CONFIG_DEFAULT }); setFailed(false) },
     }, t('config.reset')),
+    h('div', { className: 'dsm-config-group' },
+      h('div', { className: 'dsm-config-label' }, t('config.takeover')),
+      h('div', { className: 'dsm-config-hint' }, t('config.takeoverHint')),
+      h('div', { className: 'dsm-config-hint' }, takeoverOn ? t('config.takeoverOn') : t('config.takeoverOff')),
+      h('button', {
+        type: 'button',
+        className: 'dsm-config-takeover',
+        'aria-pressed': String(takeoverOn),
+        onClick: () => setTakeover(takeoverOn === false),
+      }, takeoverOn ? t('toggle.yield') : t('toggle.resume'))),
     h('p', { className: 'dsm-config-note' }, t('config.note'))))
 }
 
@@ -4251,6 +4435,7 @@ function apply(ctx) {
   const folders = folderStore(require)
   const autoArchive = autoArchiveStore(require)
   const takeover = takeoverStore(require)
+  const resumeHint = resumeHintStore(require)
   // The plugin's Host Config through the shared settings surface. The settings
   // service is an optional capability: without it the list still renders the
   // shipped defaults and no configuration page is offered. The service may
@@ -4459,6 +4644,12 @@ function apply(ctx) {
           // It must not gate the dialog: a slow refresh is not a failed rename.
           try { Promise.resolve(ctx.sessions.refresh?.()).catch(() => {}) } catch { /* projection only */ }
         }),
+        // Workspace titles are Host-owned: the dialog awaits this call so a
+        // duplicate or blank title keeps the form open with the Host's reason
+        // instead of closing on a failure the list never received.
+        renameWorkspace: (workspaceId, title) => Promise.resolve().then(
+          () => ctx.workspaces.rename(workspaceId, title),
+        ),
         insertSessionBefore: (workspaceId, sessionId, beforeSessionId) => invoke(
           () => ctx.workspaces.insertSessionBefore(workspaceId, sessionId, beforeSessionId),
         ),
@@ -4575,7 +4766,13 @@ function apply(ctx) {
       key: BUNDLE_ID,
       locale: NS,
       registrant: '@pianner/dsh-session-manager',
-    }, props => h(SessionManagerConfigPage, { ...props, t: hostT, scope }))), 'dsh-session-manager: plugin configuration')
+    }, props => h(SessionManagerConfigPage, {
+      ...props,
+      t: hostT,
+      scope,
+      takeover,
+      setTakeover: next => takeover.set({ mode: next ? 'on' : 'off' }),
+    }))), 'dsh-session-manager: plugin configuration')
   })
 
   // The Session Remote's desktop check gates the row menu's reveal action.
@@ -4602,7 +4799,11 @@ function apply(ctx) {
         order: 900,
         locale: NS,
         registrant: '@pianner/dsh-session-manager',
-        inject: () => ({ takeover, setTakeover: next => takeover.set({ mode: next ? 'on' : 'off' }) }),
+        inject: () => ({
+          takeover,
+          resumeHint,
+          setTakeover: next => takeover.set({ mode: next ? 'on' : 'off' }),
+        }),
       }, TakeoverFooterAction))
     } catch (error) {
       console.warn('[dsh-session-manager] footer toggle unavailable', error)

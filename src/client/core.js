@@ -559,7 +559,13 @@ export function isVisibleMember(id, input) {
  * Membership comes from `workspaces.items[*].sessionIds` (never from `cwd`, which
  * a moved session keeps), order from the Host's durable manual order or from
  * recency, and non-archived pinned sessions are lifted out of their workspace
- * block exactly as the previous revision did.
+ * block exactly as the previous revision did. A registered workspace that holds
+ * no session at all is still a group: its header is this list's only "new
+ * session" seat, so dropping it made a freshly added empty directory
+ * unreachable here. A workspace whose rows are merely filtered out (pinned,
+ * archived) keeps the old behavior — a header with nothing under it would claim
+ * the workspace is empty when it is not. The ungrouped bucket has no such seat
+ * and still disappears when it is empty.
  *
  * @param {object} input - `{ list, workspaces, orderBy, archivedFilter, currentId, expandedKeys }`.
  * @returns {{pinned: string[], groups: Array<object>, total: number}}
@@ -584,7 +590,7 @@ export function computeGroups(input) {
   const pinned = pinnedSessionIds.filter(id => isVisibleMember(id, view) && !archivedSet.has(id))
 
   const groups = []
-  const build = (key, workspaceId, label, cwd, memberIds) => {
+  const build = (key, workspaceId, label, cwd, memberIds, keepEmpty = false) => {
     const visible = memberIds.filter(id => isVisibleMember(id, view))
     const ordered = orderMembers({
       memberIds: visible,
@@ -596,7 +602,10 @@ export function computeGroups(input) {
     // Pinned rows live in the pinned block, so drop them here unless archived
     // (an archived pin keeps its slot, matching the archived filter's intent).
     const sessions = ordered.filter(id => !(pinnedSet.has(id) && !archivedSet.has(id)))
-    if (sessions.length === 0) return
+    // A workspace with no session at all keeps its group (see the doc comment);
+    // a workspace whose rows are only filtered out, and the ungrouped bucket,
+    // do not.
+    if (sessions.length === 0 && (keepEmpty !== true || memberIds.length > 0)) return
     groups.push({
       key,
       workspaceId,
@@ -615,6 +624,7 @@ export function computeGroups(input) {
       title,
       typeof workspace.path === 'string' ? workspace.path : undefined,
       workspace.sessionIds || [],
+      true,
     )
   }
 
@@ -1712,6 +1722,26 @@ export function explainRenameFailure(message) {
   const preset = /Unknown agent preset:\s*([^\s"']+)/i.exec(text)
   if (preset !== null) return { kind: 'preset', preset: preset[1] }
   if (/resume failed/i.test(text)) return { kind: 'resume' }
+  return { kind: 'other' }
+}
+
+/**
+ * Classify a failed workspace rename by the host's reason.
+ *
+ * The Host serializes title ownership: a blank title is refused before any
+ * write, and a title another workspace already uses is refused with
+ * `workspace/name-conflict`. Naming both keeps the dialog actionable instead of
+ * echoing a transport string.
+ * @param {unknown} message - the rejection message.
+ * @returns {{kind: 'conflict', name: string}|{kind: 'blank'}|{kind: 'other'}} the reason.
+ */
+export function explainWorkspaceRenameFailure(message) {
+  const text = String(message ?? '')
+  if (/workspace\/name-conflict|already in use/i.test(text)) {
+    const named = /Workspace name '([^']*)' is already in use/i.exec(text)
+    return { kind: 'conflict', name: named === null ? '' : named[1] }
+  }
+  if (/non-blank title/i.test(text)) return { kind: 'blank' }
   return { kind: 'other' }
 }
 
