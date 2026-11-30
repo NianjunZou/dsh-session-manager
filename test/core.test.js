@@ -31,6 +31,7 @@ import {
   readAutoArchive,
   readTakeover,
   explainRenameFailure,
+  explainWorkspaceRenameFailure,
   buildFolderView,
   buildFolderViews,
   buildSearchNodes,
@@ -786,21 +787,28 @@ test('computeGroups keeps host membership, fronts pinned and honours manual orde
   assert.equal(tree.groups[2].label, '未分组')
 })
 
-test('computeGroups drops empty groups and follows recency order when asked', () => {
+test('computeGroups keeps a workspace that holds no session at all', () => {
   const snapshot = list([{ id: 'a', updatedAt: 1 }, { id: 'b', updatedAt: 9 }])
   const tree = computeGroups({
     list: snapshot,
     workspaces: [
-      { workspaceId: 'full', title: 'full', sessionIds: ['a', 'b'] },
-      { workspaceId: 'empty', title: 'empty', sessionIds: [] },
+      { workspaceId: 'full', title: 'full', path: '/tmp/full', sessionIds: ['a', 'b'] },
+      { workspaceId: 'empty', title: 'empty', path: '/tmp/empty', sessionIds: [] },
     ],
     orderBy: 'updated',
     archivedFilter: 'default',
     pinnedSessionIds: [],
     archivedSessionIds: [],
   })
-  assert.deepEqual(tree.groups.map(group => group.key), ['full'])
+  // A freshly added directory must be reachable: the workspace header carries
+  // the only create seat in this list, so a workspace with no session at all
+  // keeps a group even though it renders no row.
+  assert.deepEqual(tree.groups.map(group => group.key), ['full', 'empty'])
   assert.deepEqual(tree.groups[0].sessions, ['b', 'a'])
+  assert.deepEqual(tree.groups[1].sessions, [])
+  assert.equal(tree.groups[1].cwd, '/tmp/empty')
+  // The ungrouped bucket is not a workspace and still disappears when empty.
+  assert.ok(!tree.groups.some(group => group.key === ''))
 })
 
 /* ------------------------------------------------------------------ *
@@ -824,6 +832,23 @@ test('explainRenameFailure names a preset the profile no longer mounts', () => {
   assert.deepEqual(explainRenameFailure('resume failed for session "s"'), { kind: 'resume' })
   assert.deepEqual(explainRenameFailure('boom'), { kind: 'other' })
   assert.deepEqual(explainRenameFailure(undefined), { kind: 'other' })
+})
+
+test('explainWorkspaceRenameFailure names the title the host refused', () => {
+  assert.deepEqual(
+    explainWorkspaceRenameFailure("workspace rename failed: workspace/name-conflict: Workspace name 'beta' is already in use"),
+    { kind: 'conflict', name: 'beta' },
+  )
+  assert.deepEqual(
+    explainWorkspaceRenameFailure('workspace rename failed: workspace/name-conflict: taken'),
+    { kind: 'conflict', name: '' },
+  )
+  assert.deepEqual(
+    explainWorkspaceRenameFailure('Workspace rename requires a non-blank title'),
+    { kind: 'blank' },
+  )
+  assert.deepEqual(explainWorkspaceRenameFailure('boom'), { kind: 'other' })
+  assert.deepEqual(explainWorkspaceRenameFailure(undefined), { kind: 'other' })
 })
 
 test('readTakeover yields only on an explicit off', () => {
