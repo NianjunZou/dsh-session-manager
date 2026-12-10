@@ -45,6 +45,14 @@ chore:    构建/杂项
 3. PR 填写变更摘要、测试情况、风险/回滚（见 PR 模板）。
 4. 不直接推 `main`；force push 等破坏性操作需仓库所有者授权。
 
+## 版本口径
+
+- **第二位跟着 DSH 版本线走**：`0.4.x` 对应 DSH `0.2.2`（`0.2.2-rc.5` desktop），`0.5.x` 对应 DSH `0.2.3`。
+  DSH 换线时第二位进位，`engines.dsh`、peer 范围与 `test/alignment.test.js` 的 `RELEASE` 一起改。
+- **第三位只放修复**：补丁版本不引入新功能、不改可见行为；功能增量进位第二位。
+- 版本号、`CHANGELOG.md` 顶部小节、`package.json` 与 git tag（`v<version>`）四处必须一致。
+- 历史偏差：`0.4.1` 与 `0.4.3` 在补丁号里带了功能（已发布到 npm，不再改号）；后续按上面的口径执行。
+
 ## 安全与隐私红线
 
 - 禁止提交本机绝对路径、内部主机名/端口、公司标识、DSH/Codex 内部构建信息、密钥/令牌。仓库 CI 的 `leak-scan` 会在 push/PR 时拦截；建议本地也装一个 `.git/hooks/pre-commit` 作为提交前第一道闸。

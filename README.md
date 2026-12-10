@@ -116,6 +116,11 @@ DSH 客户端对"会话失败"没有权威信号：`SessionStatus` 只有 `runni
 上限排除 0.3.0-alpha.*。`test/alignment.test.js` 的 `RELEASE` 常量记录本基线，迁移时改这一处并同步本节；
 该 lane 一次只校验一个版本。
 
+版本线分工：`0.4.x` 是 DSH `0.2.2`（`0.2.2-rc.5` desktop）维护线，仍可安装；`0.5.x` 起要求 DSH
+≥ `0.2.3-alpha.3`。npm 的 `latest` 指向当前线（现为 `0.5.x`），装在旧宿主上装不上时按宿主版本装
+`@pianner/dsh-session-manager@0.4.3` 或更早。第二位跟 DSH 线、第三位只放修复，见
+[`CONTRIBUTING.md`](CONTRIBUTING.md) 的「版本口径」。
+
 ## 与官方会话区的关系（0.2.3-alpha.2 已知取舍）
 
 `sidebar.workspaces` 是**排他**的单占位 cell（`kind: 'single'`，最低 priority 渲染）：占位期间由本插件
