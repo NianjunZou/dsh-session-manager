@@ -155,7 +155,7 @@ DSH 客户端对"会话失败"没有权威信号：`SessionStatus` 只有 `runni
 
 - macOS 上的 DSH desktop。
 - Node.js ≥ 20（跑测试用）。
-- 对齐核验（`npm run verify:align`）需要一个 DSH 源码 checkout（默认 `~/deepseek-harness`）；
+- 对齐核验（`npm run verify:align`）需要一个 DSH 源码 checkout（默认 `~/deepseek-harness-0.3.0-rc.2`）；
   未提供 `DSH_SOURCE` 时该 lane 自跳过，不会伪装成通过。
 
 ## 范围与限制
@@ -182,7 +182,7 @@ DSH 客户端对"会话失败"没有权威信号：`SessionStatus` 只有 `runni
 
 ```bash
 npm run build         # 由 src/client/{core,body}.js 生成 client/client.js（单文件 client 入口）
-npm test              # 223 条 lane；未设 DSH_SOURCE 时 15 条 alignment 自跳过
+npm test              # 217 条 lane；未设 DSH_SOURCE 时 15 条 alignment 自跳过
 npm run verify        # build + node --check + npm test + 插件契约检查
 DSH_SOURCE=<dsh-checkout> npm run verify:align   # 对着宿主源码校验 slot / Menu / StateDot / 图标 / API
 ```
@@ -198,6 +198,8 @@ DSH_SOURCE=<dsh-checkout> npm run verify:align   # 对着宿主源码校验 slot
 ## 文档
 
 - [`docs/DESIGN-0.6.0.md`](docs/DESIGN-0.6.0.md) — **当前结构说明**：分层、数据所有权、视图模型、入口矩阵、存储与演进
+- [`docs/DESIGN-1.0-session-manager.md`](docs/DESIGN-1.0-session-manager.md) — **下一版最佳实践设计**：会话即任务单元、最小组织层、不新建任务工作台
+- [`docs/REVIEW-0.6.0-design.md`](docs/REVIEW-0.6.0-design.md) — 0.6.0 设计评审单（阶段 1.5：CONDITIONAL + P1/P2）
 - [`docs/USAGE.md`](docs/USAGE.md) — 使用说明
 - [`docs/DEPLOY.md`](docs/DEPLOY.md) — 安装 / 部署 / 卸载 / 发布
 - [`docs/ACCEPTANCE-0.1.7.md`](docs/ACCEPTANCE-0.1.7.md) — 0.1.7 验收记录与验证缺口

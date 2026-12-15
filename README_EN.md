@@ -93,7 +93,7 @@ Chinese README for the full table.
 - DSH desktop on macOS.
 - Node.js >= 20 (for tests).
 - The alignment lane (`npm run verify:align`) needs a DSH source checkout (default
-  `~/deepseek-harness`); without `DSH_SOURCE` it reports itself skipped instead of passing.
+  `~/deepseek-harness-0.3.0-rc.2`); without `DSH_SOURCE` it reports itself skipped instead of passing.
 
 ## Install
 
@@ -112,7 +112,7 @@ remaining verification gaps are in [`docs/ACCEPTANCE-0.2.0.md`](docs/ACCEPTANCE-
 
 ```bash
 npm run build         # regenerate client/client.js from src/client/{core,body}.js
-npm test              # 112 lanes: core, contract, bundle static assertions, a11y
+npm test              # 217 lanes: core, contract, bundle static assertions, a11y
 npm run verify        # build + node --check + npm test + plugin-contract check
 DSH_SOURCE=<dsh-checkout> npm run verify:align   # slot / Menu / StateDot / icons / host APIs
 ```

@@ -1,6 +1,6 @@
 {
   "name": "@pianner/dsh-session-manager",
-  "version": "0.6.0",
+  "version": "0.6.1",
   "description": "Codex-style left session manager for DSH workspaces.",
   "type": "module",
   "main": "src/index.js",
@@ -30,7 +30,7 @@
     "verify": "npm run build && node --check client/client.js && npm test && npm run verify:contract",
     "build": "node scripts/build-client.mjs",
     "test:core": "node --test test/core.test.js",
-    "verify:align": "DSH_SOURCE=${DSH_SOURCE:-$HOME/deepseek-harness} node --test test/alignment.test.js",
+    "verify:align": "DSH_SOURCE=${DSH_SOURCE:-$HOME/deepseek-harness-0.3.0-rc.2} node --test test/alignment.test.js",
     "prepublishOnly": "npm run verify"
   },
   "keywords": [

@@ -1,6 +1,6 @@
 # dsh-session-manager 0.6.0：结构与设计
 
-> 状态：当前实现的结构说明（0.6.0，绑定 DSH `>=0.3.0-rc.1 <0.4.0-0`，对齐 dsh-v0.3.0-rc.2）。
+> 状态：当前实现的结构说明（0.6.1，结构沿用 0.6.0；绑定 DSH `>=0.3.0-rc.1 <0.4.0-0`，已对齐 dsh-v0.3.0-rc.2；源码级 `verify:align` 15/15 通过）。
 > 本文只描述**现在是什么样、为什么这样**，不重复 README 的功能清单，也不重复
 > `PLUGIN-CONTRACT.md` 的硬约束条文；三者互为索引：
 > 功能 → `README.md`，契约 → `PLUGIN-CONTRACT.md`，使用步骤 → `docs/USAGE.md`。
@@ -50,7 +50,7 @@ client/client.js         构建产物：core 内联 + body 拼接（scripts/buil
 ```
 
 - **core 是唯一允许写"规则"的地方**：状态点词表、分组派生、排序、分页、优先级等级、文件夹
-  数据校验、归档工作区校验、搜索投影。它读取的快照形状固定为四个：
+  数据校验、归档工作区校验。它读取的快照形状固定为四个：
   `sessions.list`、`uiSession.sessionStatus`、`jobs.state`、`workspaces.list`。
 - **body 只做三件事**：把快照投影成 DOM、把用户动作转成宿主调用、持有纯 UI 状态（展开/折叠、
   批量选择、对话框开合、面板输入框）。
@@ -101,8 +101,8 @@ host snapshots
 
 1. **过滤只删行**，不删结构：一个工作区如果被过滤空，分组整块消失；有行则结构（含目录）保留。
 2. **分组只重排**，不删行：`groupBy = 'priority'` 时，置顶行并入等级桶，避免同一行出现两次。
-3. **归档工作区在 `computeGroups` 之前就被剔除**：它的成员不进入任何跨工作区视图（搜索除外——
-   搜索在宿主侧执行，插件只对返回结果做同一套可见性判断）。
+3. **归档工作区在 `computeGroups` 内被剔除**：它的成员不进入任何跨工作区视图；命令面板的本地列表与
+   宿主 `sessions.search` 命中都再经过同一个 `visibleSessionIds` 可见性集合。
 
 「已归档工作区」是唯一不读这条链的视图：它是恢复面板，列出被隐藏的工作区（含已从宿主删除的
 孤立项），点「取消归档」即恢复。
@@ -214,13 +214,13 @@ DSH 0.3.0 的原生侧边栏已经自带：会话搜索、置顶、归档（含�
 | `test/plugin.test.js` | 源码断言 | bundle 形状、命名空间键集合、样式存在性、无残留旧符号 |
 | `test/alignment.test.js` | 宿主对齐 | 按 `DSH_SOURCE` 核对契约位置；无源码时跳过 |
 
-当前基线：**208 通过 / 0 失败**，`npm run verify` 另外跑 `build + node --check + lint(0 警告) +
+当前基线：**202 通过 / 0 失败**，`npm run verify` 另外跑 `build + node --check + lint(0 警告) +
 契约脚本（5 项）`。
 
 **验证缺口（必须如实记录）**：
 
-- 本机 `DSH_SOURCE` 指向 0.2.3 checkout，`verify:align` 无法对 0.3.0 做源码级核对；契约位置是按
-  运行版 ASAR 人工核对的。
+- 源码级对齐已在 `dsh-v0.3.0-rc.2` 的干净 worktree（`~/deepseek-harness-0.3.0-rc.2`）上跑通：
+  `DSH_SOURCE=~/deepseek-harness-0.3.0-rc.2 npm run verify:align` = 15 pass / 0 fail。
 - UI 行为未做浏览器级自动化（DSH Web GUI 需要配对，playwright 直连返回 401）；面板与胶囊条
   通过源码断言 + 假 React 渲染覆盖，实际观感需人工确认。
 

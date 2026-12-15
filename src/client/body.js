@@ -40,7 +40,7 @@ const {
   IconChevronRightOutlineRegular, IconPlusOutlineRegular, IconPinFillRegular, IconCloseFillRegular,
   IconEllipsisOutlineRegular, IconChevronsUpDownOutlineRegular, IconClockOutlineRegular,
   IconArchiveOffOutlineRegular, IconArchiveCheckOutlineRegular, IconQueueOutlineRegular,
-  IconCheckOutlineRegular, IconCheckCircleOutlineRegular,
+  IconCheckOutlineRegular,
   // The takeover footer toggles between pause and play: both are rendered, so an
   // omission here is a runtime ReferenceError in the footer action entry.
   IconPauseOutlineRegular, IconPlayOutlineRegular,
@@ -675,6 +675,11 @@ const zh = {
   'workspaceArchive.hint': '归档只从本插件的列表隐藏，会话与文件不受影响',
   'workspaceArchive.restore': '取消归档',
   'workspaceArchive.sessions': '{n} 个会话',
+  'workspaceArchive.confirmTitle': '归档工作区',
+  'workspaceArchive.confirmBody': '将归档工作区「{name}」及其 {n} 个会话。它们会从本插件列表中隐藏，可从「已归档工作区」恢复。',
+  'workspaceArchive.confirmActive': '其中 {n} 个会话正在运行、等待输入或未读。',
+  'workspaceArchive.confirmAction': '归档工作区',
+  'notice.workspaceArchived': '已归档工作区「{name}」，可从视图菜单的「已归档工作区」恢复',
   'view.yield': '回到官方会话区',
   'toggle.yield': '暂停接管，回到官方会话区',
   'toggle.resume': '启用会话管理器',
@@ -924,6 +929,11 @@ const en = {
   'workspaceArchive.hint': 'Archiving only hides the group in this plugin; sessions and files stay untouched',
   'workspaceArchive.restore': 'Restore',
   'workspaceArchive.sessions': '{n} sessions',
+  'workspaceArchive.confirmTitle': 'Archive workspace',
+  'workspaceArchive.confirmBody': 'Archive workspace "{name}" and its {n} sessions. They will be hidden from this plugin list and can be restored from "Archived workspaces".',
+  'workspaceArchive.confirmActive': '{n} of them are running, waiting for input, or unread.',
+  'workspaceArchive.confirmAction': 'Archive workspace',
+  'notice.workspaceArchived': 'Archived workspace "{name}". Restore it from "Archived workspaces" in the view menu.',
   'view.yield': 'Back to the shipped session list',
   'toggle.yield': 'Pause takeover and restore the shipped list',
   'toggle.resume': 'Enable the session manager',
@@ -2859,6 +2869,9 @@ function SessionManagerRegion(props) {
   // Archiving a selection is a clear-out action with no inline undo, so it asks
   // first: the modal is the one place that can say how many rows will leave.
   const [bulkConfirm, setBulkConfirm] = useState(null)
+  // Hiding a whole workspace is a clear-out action too; ask before it leaves,
+  // and name how many sessions in it are currently active or asking for input.
+  const [workspaceArchiveConfirm, setWorkspaceArchiveConfirm] = useState(null)
   const [collapsed, setCollapsed] = useState({})
   const [folderCollapsed, setFolderCollapsed] = useState({})
   // The folder currently under a dragged row, painted as a drop target.
@@ -2918,31 +2931,6 @@ function SessionManagerRegion(props) {
     [workspaces, collapsed],
   )
 
-  // A session that needs attention must never be hidden behind a page, and the
-  // quick filters read these two sets — so both are derived from the roster,
-  // never from the filtered tree they help produce.
-  const attention = useMemo(() => {
-    const busy = new Set()
-    for (const id of list?.ids || []) {
-      if (statusOfId(id).dot !== DOT.IDLE) busy.add(id)
-    }
-    return busy
-  }, [list, rollup, statuses])
-
-  // “Needs you” is the two states a person has to act on. Running work has a
-  // dot of its own but is not a request for the operator, so it stays out.
-  const needsAttention = useMemo(() => {
-    const ids = []
-    for (const id of list?.ids || []) {
-      const row = list?.byId?.[id]
-      if (!row || row.blank === true || row.origin === SUBAGENT_ORIGIN) continue
-      const dot = statusOfId(id).dot
-      if (dot === DOT.PENDING || dot === DOT.UNREAD) ids.push(id)
-    }
-    return orderByRecency([...new Set(ids)], list.byId)
-  }, [list, rollup, statuses])
-  const needsAttentionSet = useMemo(() => new Set(needsAttention), [needsAttention])
-
   const tree = useMemo(() => computeGroups({
     list,
     workspaces,
@@ -2956,18 +2944,16 @@ function SessionManagerRegion(props) {
     labels: { ungrouped: t('section.ungrouped') },
   }), [list, workspaces, orderBy, archivedFilter, workspaceState, currentId, expandedKeys, archivedWorkspaceIds, t])
 
-  // Every quick filter projects over the same tree instead of replacing it: the
-  // workspace and folder structure stays, only rows that fail a filter (and any
-  // group they empty out) drop away. The filters compose as an intersection.
-  const filteredTree = useMemo(() => {
-    if (!attentionOnly && priorityFilter.size === 0) return tree
+  // Priority filtering is applied first, so the attention count reflects what
+  // the user is actually looking at. Then “needs you” derives from that same
+  // visible set, never from the whole roster: an archived session, a session in
+  // an archived workspace, or one hidden by the priority filter must not raise
+  // the chip count or the row count.
+  const priorityFilteredTree = useMemo(() => {
+    if (priorityFilter.size === 0) return tree
     const keep = (id) => {
-      if (attentionOnly && !needsAttentionSet.has(id)) return false
-      if (priorityFilter.size > 0) {
-        const level = priorityLevel(priorities?.[id])
-        if (level === undefined || !priorityFilter.has(level)) return false
-      }
-      return true
+      const level = priorityLevel(priorities?.[id])
+      return level !== undefined && priorityFilter.has(level)
     }
     return {
       ...tree,
@@ -2976,7 +2962,49 @@ function SessionManagerRegion(props) {
         .map(group => ({ ...group, sessions: group.sessions.filter(keep) }))
         .filter(group => group.sessions.length > 0),
     }
-  }, [tree, attentionOnly, needsAttentionSet, priorityFilter, priorities])
+  }, [tree, priorityFilter, priorities])
+  const visibleBaseIds = useMemo(
+    () => [...priorityFilteredTree.pinned, ...priorityFilteredTree.groups.flatMap(group => group.sessions)],
+    [priorityFilteredTree],
+  )
+
+  // A session that needs attention must never be hidden behind a page. Both
+  // sets below read the visible base, so the page guard and the chip count
+  // agree with the rows they belong to.
+  const attention = useMemo(() => {
+    const busy = new Set()
+    for (const id of visibleBaseIds) {
+      if (statusOfId(id).dot !== DOT.IDLE) busy.add(id)
+    }
+    return busy
+  }, [visibleBaseIds, rollup, statuses])
+
+  // “Needs you” is the two states a person has to act on. Running work has a
+  // dot of its own but is not a request for the operator, so it stays out.
+  const needsAttention = useMemo(() => {
+    const ids = []
+    for (const id of visibleBaseIds) {
+      const dot = statusOfId(id).dot
+      if (dot === DOT.PENDING || dot === DOT.UNREAD) ids.push(id)
+    }
+    return orderByRecency([...new Set(ids)], list.byId)
+  }, [visibleBaseIds, list.byId, rollup, statuses])
+  const needsAttentionSet = useMemo(() => new Set(needsAttention), [needsAttention])
+
+  // Every quick filter projects over the same tree instead of replacing it: the
+  // workspace and folder structure stays, only rows that fail a filter (and any
+  // group they empty out) drop away. Priority already applied above.
+  const filteredTree = useMemo(() => {
+    if (!attentionOnly) return priorityFilteredTree
+    const keep = (id) => needsAttentionSet.has(id)
+    return {
+      ...priorityFilteredTree,
+      pinned: priorityFilteredTree.pinned.filter(keep),
+      groups: priorityFilteredTree.groups
+        .map(group => ({ ...group, sessions: group.sessions.filter(keep) }))
+        .filter(group => group.sessions.length > 0),
+    }
+  }, [priorityFilteredTree, attentionOnly, needsAttentionSet])
 
   // Grouping is a presentation choice over the filtered tree, never a second
   // list: “by priority” regroups the same rows into P1 → P4 (+ unlabelled), so
@@ -3003,6 +3031,15 @@ function SessionManagerRegion(props) {
     // would list the same row twice under a different heading.
     return { ...filteredTree, pinned: [], groups }
   }, [filteredTree, groupBy, priorities, t])
+
+  // One visibility set for every session surface after filtering. The command
+  // palette is a second list seat, not a second source of truth: local rows and
+  // host-search hits both pass through this set, so archiving a workspace or
+  // filtering by attention/priority hides the same sessions everywhere.
+  const visibleSessionIds = useMemo(() => new Set([
+    ...displayTree.pinned,
+    ...displayTree.groups.flatMap(group => group.sessions),
+  ]), [displayTree])
 
   const workspaceOf = useMemo(() => workspaceOfSession(workspaces), [workspaces])
   // The workspace holding the open session keeps its archive seat disabled: the
@@ -3500,7 +3537,7 @@ function SessionManagerRegion(props) {
       })
     }
     const sessions = Object.values(byId)
-      .filter(row => row && row.blank !== true && row.origin !== SUBAGENT_ORIGIN)
+      .filter(row => row && visibleSessionIds.has(row.id))
       .sort((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0))
       .slice(0, 200)
       .map(row => ({
@@ -3512,7 +3549,7 @@ function SessionManagerRegion(props) {
       }))
     return [...commands, ...sessions]
   }, [paletteOpen, byId, workspaces, currentId, currentWorkspaceId, t, archiveSession, open, startSession, priorityFilter,
-    pinSession, unpinSession, copyText, pinnedSet, workspaceLabelBySession, groupBy])
+    pinSession, unpinSession, copyText, pinnedSet, workspaceLabelBySession, groupBy, visibleSessionIds])
   // Opening a session from anywhere (a system notification, search, a link)
   // unfolds the blocks that hide its row and scrolls it into view. Only on a
   // change of the opened session: folding its block afterwards stays folded.
@@ -3655,12 +3692,31 @@ function SessionManagerRegion(props) {
       }))
   }
 
-  // Archiving a workspace writes only this plugin's projection set. A bulk
-  // selection is scoped to one workspace, so hiding that group also leaves the
-  // mode: the bar would otherwise operate on rows nobody can see.
-  const archiveWorkspace = (workspaceId) => {
-    setWorkspaceArchived(workspaceId, true)
-    if (bulk !== null && bulk.workspaceId === workspaceId) setBulk(null)
+  // Archiving a workspace writes only this plugin's projection set, but it is
+  // still a clear-out action: ask first and surface how many sessions would be
+  // hidden (especially running / waiting / unread ones).
+  const requestArchiveWorkspace = (workspaceId) => {
+    const workspace = workspaces.find(candidate => candidate.workspaceId === workspaceId)
+    const memberIds = workspace?.sessionIds || workspaceMembers.get(workspaceId) || []
+    const active = memberIds.filter((id) => {
+      const dot = (statusCache.get(id) ?? statusOfId(id)).dot
+      return dot !== DOT.IDLE
+    }).length
+    setWorkspaceArchiveConfirm({
+      workspaceId,
+      label: workspace?.title || workspace?.path || String(workspaceId),
+      total: memberIds.length,
+      active,
+    })
+  }
+
+  const confirmArchiveWorkspace = () => {
+    const request = workspaceArchiveConfirm
+    if (request === null) return
+    setWorkspaceArchiveConfirm(null)
+    setWorkspaceArchived(request.workspaceId, true)
+    if (bulk !== null && bulk.workspaceId === request.workspaceId) setBulk(null)
+    reportNotice?.(t('notice.workspaceArchived', { name: request.label }))
   }
 
   const renderGroup = (group) => {
@@ -3674,7 +3730,20 @@ function SessionManagerRegion(props) {
       expanded: collapsed[group.key] !== true,
       onToggle: key => setCollapsed(state => ({ ...state, [key]: state[key] !== true })),
       sessions: group.sessions,
-      renderRow: sessionId => renderRow(sessionId, group.workspaceId, group.sessions),
+      // Priority grouping is visual only: a level bucket spans workspaces, so
+      // each row must carry its own workspace identity and durable member order.
+      // Falling back to group.workspaceId (undefined on level buckets) used to
+      // disable drag, keyboard move and bulk selection inside that grouping.
+      renderRow: (sessionId) => {
+        if (typeof group.workspaceId === 'string') {
+          return renderRow(sessionId, group.workspaceId, group.sessions)
+        }
+        const workspaceId = workspaceOf.get(sessionId)
+        const order = workspaceId === undefined
+          ? group.sessions
+          : (workspaceMembers.get(workspaceId) ?? group.sessions)
+        return renderRow(sessionId, workspaceId, order)
+      },
       body: view === undefined || view === null ? undefined : renderFolderBody(group, view),
       // A workspace with no session at all is still rendered (see
       // computeGroups), so it needs its own rename entry and an "empty" line
@@ -3701,7 +3770,7 @@ function SessionManagerRegion(props) {
         archiveLabel: t('action.archiveWorkspace'),
         archiveBlockedLabel: t('action.archiveWorkspaceBlocked'),
         archiveBlocked: currentWorkspaceId === group.workspaceId,
-        onArchive: () => archiveWorkspace(group.workspaceId),
+        onArchive: () => requestArchiveWorkspace(group.workspaceId),
         t,
       }),
       emptyLabel: group.sessions.length === 0 ? t('empty.workspace') : undefined,
@@ -3839,7 +3908,6 @@ function SessionManagerRegion(props) {
             // One view at a time: the archive list replaces priority instead of
             // stacking under it.
             setWorkspaceArchiveView(value => !value)
-            setPriorityView(false)
             setAttentionOnly(false)
           }
           else if (id === 'yieldTakeover') setTakeover(false)
@@ -4058,13 +4126,15 @@ function SessionManagerRegion(props) {
       onClose: () => setPaletteOpen(false),
       // The host content index is the same search the sidebar uses; the palette
       // only re-shapes its rows so a hit opens like any other item.
-      onSearch: (term) => Promise.resolve(searchSessions(term)).then(result => (result?.items ?? []).map(item => ({
-        id: `session:${item.sessionId}`,
-        kind: 'session',
-        label: String(item.title ?? item.sessionId),
-        hint: item.snippet,
-        run: () => open(item.sessionId),
-      }))).catch(() => []),
+      onSearch: (term) => Promise.resolve(searchSessions(term)).then(result => (result?.items ?? [])
+        .filter(item => visibleSessionIds.has(item.sessionId))
+        .map(item => ({
+          id: `session:${item.sessionId}`,
+          kind: 'session',
+          label: String(item.title ?? item.sessionId),
+          hint: item.snippet,
+          run: () => open(item.sessionId),
+        }))).catch(() => []),
       t,
     }),
     // Bulk archive asks before it acts: the selection can be long, the action
@@ -4088,12 +4158,41 @@ function SessionManagerRegion(props) {
           onClick: () => {
             const ids = bulkConfirm ?? []
             setBulkConfirm(null)
-            setSelected(new Set())
             Promise.resolve(archiveMany(ids)).then((result) => {
               if (result?.failed > 0) reportFailure(new Error(t('notice.archiveBulkFailed', { n: result.failed })))
             }).catch(reportFailure)
           },
         }, t('bulk.confirmAction')),
+      ),
+    )),
+    // Workspace projection archive is reversible but surprising on a single
+    // click; ask first and call out hidden sessions that are active or waiting.
+    h(Modal, {
+      open: workspaceArchiveConfirm !== null,
+      onClose: () => setWorkspaceArchiveConfirm(null),
+      title: t('workspaceArchive.confirmTitle'),
+      closeLabel: t('dialog.close'),
+    }, h('div', { className: 'dsm-confirm' },
+      h('p', { className: 'dsm-confirm-body' },
+        t('workspaceArchive.confirmBody', {
+          name: workspaceArchiveConfirm?.label ?? '',
+          n: workspaceArchiveConfirm?.total ?? 0,
+        })),
+      workspaceArchiveConfirm !== null && workspaceArchiveConfirm.active > 0
+        ? h('p', { className: 'dsm-confirm-body' },
+          t('workspaceArchive.confirmActive', { n: workspaceArchiveConfirm.active }))
+        : null,
+      h('div', { className: 'dsm-confirm-actions' },
+        h('button', {
+          type: 'button',
+          className: 'dsm-confirm-cancel',
+          onClick: () => setWorkspaceArchiveConfirm(null),
+        }, t('dialog.cancel')),
+        h('button', {
+          type: 'button',
+          className: 'dsm-confirm-danger',
+          onClick: confirmArchiveWorkspace,
+        }, t('workspaceArchive.confirmAction')),
       ),
     )),
     h(FolderDialog, {
@@ -4708,7 +4807,6 @@ function apply(ctx) {
           }
           return result.value
         }),
-        searchResultLimit: ctx.sessions.searchResultLimit,
         pickDirectory: () => ctx.uiWorkspace.pickDirectory(),
         createWorkspace: input => ctx.workspaces.create(input),
         reportFailure: report,

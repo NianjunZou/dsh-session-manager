@@ -1217,12 +1217,11 @@ export function buildFolderViews(input) {
 }
 
 /* ------------------------------------------------------------------ *
- * Paging and search
+ * Paging
  *
- * Both are the Host's own semantics, restated as pure functions because this
- * plugin renders the region itself. Paging bounds how many rows a block shows
- * before it offers to reveal the rest; search merges the Host's message-content
- * hits with the local title/workspace matches.
+ * Paging is the Host's own semantics, restated as a pure function because this
+ * plugin renders the region itself: it bounds how many rows a block shows before
+ * it offers to reveal the rest.
  * ------------------------------------------------------------------ */
 
 /** Rows a block shows before any session raises its page. */
@@ -1233,26 +1232,6 @@ export const PAGE_SIZE_PRESETS = Object.freeze([5, 8, 12])
 export const PAGE_SIZE_DEFAULT = SESSION_PAGE_BASE
 /** Highest page a session with live attention raises on its own. */
 export const SESSION_PAGE_AUTO_MAX = 50
-/** `session.search` wire bound, in JavaScript UTF-16 code units. */
-export const SEARCH_QUERY_MAX_UNITS = 500
-
-/**
- * Keep a controlled search input inside the host's query contract: NUL is not
- * representable, and the cap must not split a surrogate pair.
- * @param {string} value - raw input value.
- * @param {number} [maxUnits] - maximum UTF-16 code units.
- * @returns {string} the sanitized query.
- */
-export function sanitizeQuery(value, maxUnits = SEARCH_QUERY_MAX_UNITS) {
-  const withoutNul = String(value ?? '').split('\u0000').join('')
-  if (withoutNul.length <= maxUnits) return withoutNul
-  let end = maxUnits
-  const last = withoutNul.charCodeAt(end - 1)
-  const next = withoutNul.charCodeAt(end)
-  if (last >= 0xd800 && last <= 0xdbff && next >= 0xdc00 && next <= 0xdfff) end--
-  return withoutNul.slice(0, end)
-}
-
 /** Current persisted schema for the plugin-owned archived-workspace set. */
 export const ARCHIVED_WORKSPACES_SCHEMA_VERSION = 1
 /** Immutable empty archived-workspace state, also the store's initial value. */
@@ -1348,79 +1327,6 @@ export function archivedWorkspaceMembers(workspaces, archivedIds) {
     for (const id of workspace.sessionIds || []) if (isSafeKey(id)) members.add(id)
   }
   return members
-}
-
-/**
- * Normalize a value for local search. Query and candidate text share the same
- * NFKC/case-folding rules, while rendered title highlighting keeps its original
- * text and ranges.
- * @param {unknown} value - candidate text.
- * @returns {string} normalized search text.
- */
-export function normalizeSearchText(value) {
-  return String(value ?? '').normalize('NFKC').toLowerCase()
-}
-
-/**
- * Split a query into the terms every local match must satisfy.
- *
- * NFKC folds full-width forms, so a query typed on a Chinese IME (`ＡＰＩ`)
- * still finds an ASCII title; lower-casing keeps the matcher case-insensitive.
- * Duplicates are dropped because a repeated term cannot narrow a match.
- * @param {string} query - raw search input.
- * @returns {string[]} normalized terms (empty when the query is blank).
- */
-export function searchTerms(query) {
-  const terms = []
-  for (const part of normalizeSearchText(query).split(/\s+/u)) {
-    if (part !== '' && !terms.includes(part)) terms.push(part)
-  }
-  return terms
-}
-
-/**
- * Locate every case-insensitive occurrence of the terms in a label.
- * @param {string} text - the label as rendered.
- * @param {readonly string[]} terms - lowercase terms from {@link searchTerms}.
- * @returns {Array<[number, number]>} merged `[start, end)` ranges in text order.
- */
-export function matchRanges(text, terms) {
-  const hay = String(text ?? '').toLowerCase()
-  const ranges = []
-  for (const term of terms) {
-    if (term === '') continue
-    let from = 0
-    while (from <= hay.length - term.length) {
-      const at = hay.indexOf(term, from)
-      if (at < 0) break
-      ranges.push([at, at + term.length])
-      from = at + term.length
-    }
-  }
-  ranges.sort((a, b) => a[0] - b[0] || a[1] - b[1])
-  const merged = []
-  for (const range of ranges) {
-    const last = merged[merged.length - 1]
-    if (last !== undefined && range[0] <= last[1]) last[1] = Math.max(last[1], range[1])
-    else merged.push([range[0], range[1]])
-  }
-  return merged
-}
-
-/**
- * Whether a host rejection means content search is off for this deployment.
- *
- * The base bundle mounts the session-query index with `openAt: 'never'`, where
- * every content call rejects with `SESSION_QUERY_SEARCH_DISABLED`. That is a
- * deployment setting rather than a failed search, so the region degrades to
- * local matching instead of painting an error on every keystroke.
- * @param {unknown} error - rejection from `searchSessions`.
- * @returns {boolean} true when only local matching is available.
- */
-export function contentSearchDisabled(error) {
-  if (error?.code === 'SESSION_QUERY_SEARCH_DISABLED') return true
-  const message = String(error?.message ?? error ?? '')
-  return /SESSION_QUERY_SEARCH_DISABLED|session search is disabled/i.test(message)
 }
 
 /**
@@ -1711,20 +1617,13 @@ export function subagentParentOf(list, sessionId) {
 /**
  * Where a session sits in the rendered tree, so the region can unfold exactly
  * the blocks that hide it: the pinned block, or its workspace group and
- * folder section; in the priority view, its level bucket.
+ * folder section.
  *
- * @param {object} input - `sessionId`, `pinnedOrder`, `groups`, `folderViews`,
- * `priorityLevels`, `priorityView`.
- * @returns {{pinned?: true, groupKey?: string, folderKey?: string, level?: string}|undefined}
+ * @param {object} input - `sessionId`, `pinnedOrder`, `groups`, `folderViews`.
+ * @returns {{pinned?: true, groupKey?: string, folderKey?: string}|undefined}
  */
-export function locateSession({ sessionId, pinnedOrder = [], groups = [], folderViews = {}, priorityLevels, priorityView = false }) {
+export function locateSession({ sessionId, pinnedOrder = [], groups = [], folderViews = {} }) {
   if (typeof sessionId !== 'string') return undefined
-  if (priorityView) {
-    const bucket = priorityLevels?.buckets?.find(candidate => candidate.ids.includes(sessionId))
-    if (bucket) return { level: bucket.level }
-    if (priorityLevels?.unmarked?.includes(sessionId)) return { level: 'unmarked' }
-    return undefined
-  }
   if (pinnedOrder.includes(sessionId)) return { pinned: true }
   for (const group of groups) {
     if (!group.sessions?.includes(sessionId)) continue
@@ -1967,88 +1866,4 @@ export function workspaceLabelOf(cwd) {
   if (typeof cwd !== 'string' || cwd === '') return ''
   const parts = cwd.split(/[\\/]+/).filter(part => part !== '')
   return parts.length === 0 ? cwd : parts[parts.length - 1]
-}
-
-/**
- * Merge the host's content hits with local title/workspace matches into rows.
- *
- * Local matches come first (most recently active first, the same ordering the
- * list uses), then content hits the local pass did not already include. Every
- * whitespace-separated term must appear in the title, session ID or workspace label,
- * so a two-word query narrows instead of widening. Blank placeholders never
- * match, because their canonical title is localized.
- *
- * @param {object} input - `{ list, workspaces, query, items, hasMore, limit, archivedSessionIds, archivedFilter, archivedWorkspaceIds, currentId, labels }`.
- * @returns {{nodes: Array<object>, hasMore: boolean, total: number, truncated: boolean}}
- */
-export function buildSearchNodes(input) {
-  const terms = searchTerms(input.query)
-  if (terms.length === 0) return { nodes: [], hasMore: false, total: 0, truncated: false }
-  const list = input.list
-  const byId = list?.byId || {}
-  const archived = new Set(input.archivedSessionIds || [])
-  const filter = input.archivedFilter || ARCHIVED_FILTER.DEFAULT
-  // Sessions of an archived workspace are gone from search too, whichever
-  // session-archive filter is active: the user asked for the whole workspace
-  // to disappear, not for its rows to move into the archived list.
-  const hiddenByWorkspace = archivedWorkspaceMembers(input.workspaces || [], input.archivedWorkspaceIds || [])
-
-  const accountLabel = new Map()
-  for (const workspace of input.workspaces || []) {
-    const label = workspace.title || workspaceLabelOf(workspace.path)
-    for (const id of workspace.sessionIds || []) if (!accountLabel.has(id)) accountLabel.set(id, label)
-  }
-  const visible = (id) => {
-    const row = byId[id]
-    if (!row || row.blank === true) return false
-    if (row.origin === SUBAGENT_ORIGIN) return false
-    if (hiddenByWorkspace.has(id)) return false
-    const isArchived = archived.has(id)
-    if (filter === ARCHIVED_FILTER.ONLY) return isArchived
-    if (filter === ARCHIVED_FILTER.SHOW) return true
-    return !isArchived
-  }
-  const titleOf = row => String(row.displayTitle || row.title || row.id)
-  const labelOf = row => accountLabel.get(row.id) ?? workspaceLabelOf(row.cwd)
-
-  const local = []
-  for (const id of list?.ids || []) {
-    if (!visible(id)) continue
-    const row = byId[id]
-    const title = normalizeSearchText(titleOf(row))
-    const label = normalizeSearchText(labelOf(row))
-    const sessionId = normalizeSearchText(row.id ?? id)
-    if (terms.every(term => title.includes(term) || label.includes(term) || sessionId.includes(term))) local.push(id)
-  }
-
-  const snippetById = new Map()
-  const contentOrder = []
-  for (const item of input.items || []) {
-    if (!item || typeof item.sessionId !== 'string') continue
-    if (snippetById.has(item.sessionId) || !visible(item.sessionId)) continue
-    snippetById.set(item.sessionId, item.snippet)
-    contentOrder.push(item.sessionId)
-  }
-
-  const ids = []
-  for (const id of [...orderByRecency(local, byId), ...contentOrder]) if (!ids.includes(id)) ids.push(id)
-
-  const limit = Number.isFinite(input.limit) ? input.limit : ids.length
-  const shown = ids.slice(0, Math.max(0, limit))
-  return {
-    nodes: shown.map((id) => {
-      const row = byId[id]
-      const title = titleOf(row)
-      return {
-        id,
-        title,
-        workspace: labelOf(row),
-        snippet: snippetById.get(id),
-        titleMatch: matchRanges(title, terms),
-      }
-    }),
-    hasMore: input.hasMore === true || ids.length > shown.length,
-    total: ids.length,
-    truncated: ids.length > shown.length,
-  }
 }

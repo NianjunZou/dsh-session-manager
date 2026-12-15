@@ -1231,12 +1231,11 @@ window.__ModuleLoader__.load({
     }
 
     /* ------------------------------------------------------------------ *
-     * Paging and search
+     * Paging
      *
-     * Both are the Host's own semantics, restated as pure functions because this
-     * plugin renders the region itself. Paging bounds how many rows a block shows
-     * before it offers to reveal the rest; search merges the Host's message-content
-     * hits with the local title/workspace matches.
+     * Paging is the Host's own semantics, restated as a pure function because this
+     * plugin renders the region itself: it bounds how many rows a block shows before
+     * it offers to reveal the rest.
      * ------------------------------------------------------------------ */
 
     /** Rows a block shows before any session raises its page. */
@@ -1247,26 +1246,6 @@ window.__ModuleLoader__.load({
     const PAGE_SIZE_DEFAULT = SESSION_PAGE_BASE
     /** Highest page a session with live attention raises on its own. */
     const SESSION_PAGE_AUTO_MAX = 50
-    /** `session.search` wire bound, in JavaScript UTF-16 code units. */
-    const SEARCH_QUERY_MAX_UNITS = 500
-
-    /**
-     * Keep a controlled search input inside the host's query contract: NUL is not
-     * representable, and the cap must not split a surrogate pair.
-     * @param {string} value - raw input value.
-     * @param {number} [maxUnits] - maximum UTF-16 code units.
-     * @returns {string} the sanitized query.
-     */
-    function sanitizeQuery(value, maxUnits = SEARCH_QUERY_MAX_UNITS) {
-      const withoutNul = String(value ?? '').split('\u0000').join('')
-      if (withoutNul.length <= maxUnits) return withoutNul
-      let end = maxUnits
-      const last = withoutNul.charCodeAt(end - 1)
-      const next = withoutNul.charCodeAt(end)
-      if (last >= 0xd800 && last <= 0xdbff && next >= 0xdc00 && next <= 0xdfff) end--
-      return withoutNul.slice(0, end)
-    }
-
     /** Current persisted schema for the plugin-owned archived-workspace set. */
     const ARCHIVED_WORKSPACES_SCHEMA_VERSION = 1
     /** Immutable empty archived-workspace state, also the store's initial value. */
@@ -1362,79 +1341,6 @@ window.__ModuleLoader__.load({
         for (const id of workspace.sessionIds || []) if (isSafeKey(id)) members.add(id)
       }
       return members
-    }
-
-    /**
-     * Normalize a value for local search. Query and candidate text share the same
-     * NFKC/case-folding rules, while rendered title highlighting keeps its original
-     * text and ranges.
-     * @param {unknown} value - candidate text.
-     * @returns {string} normalized search text.
-     */
-    function normalizeSearchText(value) {
-      return String(value ?? '').normalize('NFKC').toLowerCase()
-    }
-
-    /**
-     * Split a query into the terms every local match must satisfy.
-     *
-     * NFKC folds full-width forms, so a query typed on a Chinese IME (`ＡＰＩ`)
-     * still finds an ASCII title; lower-casing keeps the matcher case-insensitive.
-     * Duplicates are dropped because a repeated term cannot narrow a match.
-     * @param {string} query - raw search input.
-     * @returns {string[]} normalized terms (empty when the query is blank).
-     */
-    function searchTerms(query) {
-      const terms = []
-      for (const part of normalizeSearchText(query).split(/\s+/u)) {
-        if (part !== '' && !terms.includes(part)) terms.push(part)
-      }
-      return terms
-    }
-
-    /**
-     * Locate every case-insensitive occurrence of the terms in a label.
-     * @param {string} text - the label as rendered.
-     * @param {readonly string[]} terms - lowercase terms from {@link searchTerms}.
-     * @returns {Array<[number, number]>} merged `[start, end)` ranges in text order.
-     */
-    function matchRanges(text, terms) {
-      const hay = String(text ?? '').toLowerCase()
-      const ranges = []
-      for (const term of terms) {
-        if (term === '') continue
-        let from = 0
-        while (from <= hay.length - term.length) {
-          const at = hay.indexOf(term, from)
-          if (at < 0) break
-          ranges.push([at, at + term.length])
-          from = at + term.length
-        }
-      }
-      ranges.sort((a, b) => a[0] - b[0] || a[1] - b[1])
-      const merged = []
-      for (const range of ranges) {
-        const last = merged[merged.length - 1]
-        if (last !== undefined && range[0] <= last[1]) last[1] = Math.max(last[1], range[1])
-        else merged.push([range[0], range[1]])
-      }
-      return merged
-    }
-
-    /**
-     * Whether a host rejection means content search is off for this deployment.
-     *
-     * The base bundle mounts the session-query index with `openAt: 'never'`, where
-     * every content call rejects with `SESSION_QUERY_SEARCH_DISABLED`. That is a
-     * deployment setting rather than a failed search, so the region degrades to
-     * local matching instead of painting an error on every keystroke.
-     * @param {unknown} error - rejection from `searchSessions`.
-     * @returns {boolean} true when only local matching is available.
-     */
-    function contentSearchDisabled(error) {
-      if (error?.code === 'SESSION_QUERY_SEARCH_DISABLED') return true
-      const message = String(error?.message ?? error ?? '')
-      return /SESSION_QUERY_SEARCH_DISABLED|session search is disabled/i.test(message)
     }
 
     /**
@@ -1725,20 +1631,13 @@ window.__ModuleLoader__.load({
     /**
      * Where a session sits in the rendered tree, so the region can unfold exactly
      * the blocks that hide it: the pinned block, or its workspace group and
-     * folder section; in the priority view, its level bucket.
+     * folder section.
      *
-     * @param {object} input - `sessionId`, `pinnedOrder`, `groups`, `folderViews`,
-     * `priorityLevels`, `priorityView`.
-     * @returns {{pinned?: true, groupKey?: string, folderKey?: string, level?: string}|undefined}
+     * @param {object} input - `sessionId`, `pinnedOrder`, `groups`, `folderViews`.
+     * @returns {{pinned?: true, groupKey?: string, folderKey?: string}|undefined}
      */
-    function locateSession({ sessionId, pinnedOrder = [], groups = [], folderViews = {}, priorityLevels, priorityView = false }) {
+    function locateSession({ sessionId, pinnedOrder = [], groups = [], folderViews = {} }) {
       if (typeof sessionId !== 'string') return undefined
-      if (priorityView) {
-        const bucket = priorityLevels?.buckets?.find(candidate => candidate.ids.includes(sessionId))
-        if (bucket) return { level: bucket.level }
-        if (priorityLevels?.unmarked?.includes(sessionId)) return { level: 'unmarked' }
-        return undefined
-      }
       if (pinnedOrder.includes(sessionId)) return { pinned: true }
       for (const group of groups) {
         if (!group.sessions?.includes(sessionId)) continue
@@ -1983,90 +1882,6 @@ window.__ModuleLoader__.load({
       return parts.length === 0 ? cwd : parts[parts.length - 1]
     }
 
-    /**
-     * Merge the host's content hits with local title/workspace matches into rows.
-     *
-     * Local matches come first (most recently active first, the same ordering the
-     * list uses), then content hits the local pass did not already include. Every
-     * whitespace-separated term must appear in the title, session ID or workspace label,
-     * so a two-word query narrows instead of widening. Blank placeholders never
-     * match, because their canonical title is localized.
-     *
-     * @param {object} input - `{ list, workspaces, query, items, hasMore, limit, archivedSessionIds, archivedFilter, archivedWorkspaceIds, currentId, labels }`.
-     * @returns {{nodes: Array<object>, hasMore: boolean, total: number, truncated: boolean}}
-     */
-    function buildSearchNodes(input) {
-      const terms = searchTerms(input.query)
-      if (terms.length === 0) return { nodes: [], hasMore: false, total: 0, truncated: false }
-      const list = input.list
-      const byId = list?.byId || {}
-      const archived = new Set(input.archivedSessionIds || [])
-      const filter = input.archivedFilter || ARCHIVED_FILTER.DEFAULT
-      // Sessions of an archived workspace are gone from search too, whichever
-      // session-archive filter is active: the user asked for the whole workspace
-      // to disappear, not for its rows to move into the archived list.
-      const hiddenByWorkspace = archivedWorkspaceMembers(input.workspaces || [], input.archivedWorkspaceIds || [])
-
-      const accountLabel = new Map()
-      for (const workspace of input.workspaces || []) {
-        const label = workspace.title || workspaceLabelOf(workspace.path)
-        for (const id of workspace.sessionIds || []) if (!accountLabel.has(id)) accountLabel.set(id, label)
-      }
-      const visible = (id) => {
-        const row = byId[id]
-        if (!row || row.blank === true) return false
-        if (row.origin === SUBAGENT_ORIGIN) return false
-        if (hiddenByWorkspace.has(id)) return false
-        const isArchived = archived.has(id)
-        if (filter === ARCHIVED_FILTER.ONLY) return isArchived
-        if (filter === ARCHIVED_FILTER.SHOW) return true
-        return !isArchived
-      }
-      const titleOf = row => String(row.displayTitle || row.title || row.id)
-      const labelOf = row => accountLabel.get(row.id) ?? workspaceLabelOf(row.cwd)
-
-      const local = []
-      for (const id of list?.ids || []) {
-        if (!visible(id)) continue
-        const row = byId[id]
-        const title = normalizeSearchText(titleOf(row))
-        const label = normalizeSearchText(labelOf(row))
-        const sessionId = normalizeSearchText(row.id ?? id)
-        if (terms.every(term => title.includes(term) || label.includes(term) || sessionId.includes(term))) local.push(id)
-      }
-
-      const snippetById = new Map()
-      const contentOrder = []
-      for (const item of input.items || []) {
-        if (!item || typeof item.sessionId !== 'string') continue
-        if (snippetById.has(item.sessionId) || !visible(item.sessionId)) continue
-        snippetById.set(item.sessionId, item.snippet)
-        contentOrder.push(item.sessionId)
-      }
-
-      const ids = []
-      for (const id of [...orderByRecency(local, byId), ...contentOrder]) if (!ids.includes(id)) ids.push(id)
-
-      const limit = Number.isFinite(input.limit) ? input.limit : ids.length
-      const shown = ids.slice(0, Math.max(0, limit))
-      return {
-        nodes: shown.map((id) => {
-          const row = byId[id]
-          const title = titleOf(row)
-          return {
-            id,
-            title,
-            workspace: labelOf(row),
-            snippet: snippetById.get(id),
-            titleMatch: matchRanges(title, terms),
-          }
-        }),
-        hasMore: input.hasMore === true || ids.length > shown.length,
-        total: ids.length,
-        truncated: ids.length > shown.length,
-      }
-    }
-
     // ---- end src/client/core.js ----
 
     /*!
@@ -2111,7 +1926,7 @@ window.__ModuleLoader__.load({
       IconChevronRightOutlineRegular, IconPlusOutlineRegular, IconPinFillRegular, IconCloseFillRegular,
       IconEllipsisOutlineRegular, IconChevronsUpDownOutlineRegular, IconClockOutlineRegular,
       IconArchiveOffOutlineRegular, IconArchiveCheckOutlineRegular, IconQueueOutlineRegular,
-      IconCheckOutlineRegular, IconCheckCircleOutlineRegular,
+      IconCheckOutlineRegular,
       // The takeover footer toggles between pause and play: both are rendered, so an
       // omission here is a runtime ReferenceError in the footer action entry.
       IconPauseOutlineRegular, IconPlayOutlineRegular,
@@ -2746,6 +2561,11 @@ window.__ModuleLoader__.load({
       'workspaceArchive.hint': '归档只从本插件的列表隐藏，会话与文件不受影响',
       'workspaceArchive.restore': '取消归档',
       'workspaceArchive.sessions': '{n} 个会话',
+      'workspaceArchive.confirmTitle': '归档工作区',
+      'workspaceArchive.confirmBody': '将归档工作区「{name}」及其 {n} 个会话。它们会从本插件列表中隐藏，可从「已归档工作区」恢复。',
+      'workspaceArchive.confirmActive': '其中 {n} 个会话正在运行、等待输入或未读。',
+      'workspaceArchive.confirmAction': '归档工作区',
+      'notice.workspaceArchived': '已归档工作区「{name}」，可从视图菜单的「已归档工作区」恢复',
       'view.yield': '回到官方会话区',
       'toggle.yield': '暂停接管，回到官方会话区',
       'toggle.resume': '启用会话管理器',
@@ -2995,6 +2815,11 @@ window.__ModuleLoader__.load({
       'workspaceArchive.hint': 'Archiving only hides the group in this plugin; sessions and files stay untouched',
       'workspaceArchive.restore': 'Restore',
       'workspaceArchive.sessions': '{n} sessions',
+      'workspaceArchive.confirmTitle': 'Archive workspace',
+      'workspaceArchive.confirmBody': 'Archive workspace "{name}" and its {n} sessions. They will be hidden from this plugin list and can be restored from "Archived workspaces".',
+      'workspaceArchive.confirmActive': '{n} of them are running, waiting for input, or unread.',
+      'workspaceArchive.confirmAction': 'Archive workspace',
+      'notice.workspaceArchived': 'Archived workspace "{name}". Restore it from "Archived workspaces" in the view menu.',
       'view.yield': 'Back to the shipped session list',
       'toggle.yield': 'Pause takeover and restore the shipped list',
       'toggle.resume': 'Enable the session manager',
@@ -4930,6 +4755,9 @@ window.__ModuleLoader__.load({
       // Archiving a selection is a clear-out action with no inline undo, so it asks
       // first: the modal is the one place that can say how many rows will leave.
       const [bulkConfirm, setBulkConfirm] = useState(null)
+      // Hiding a whole workspace is a clear-out action too; ask before it leaves,
+      // and name how many sessions in it are currently active or asking for input.
+      const [workspaceArchiveConfirm, setWorkspaceArchiveConfirm] = useState(null)
       const [collapsed, setCollapsed] = useState({})
       const [folderCollapsed, setFolderCollapsed] = useState({})
       // The folder currently under a dragged row, painted as a drop target.
@@ -4989,31 +4817,6 @@ window.__ModuleLoader__.load({
         [workspaces, collapsed],
       )
 
-      // A session that needs attention must never be hidden behind a page, and the
-      // quick filters read these two sets — so both are derived from the roster,
-      // never from the filtered tree they help produce.
-      const attention = useMemo(() => {
-        const busy = new Set()
-        for (const id of list?.ids || []) {
-          if (statusOfId(id).dot !== DOT.IDLE) busy.add(id)
-        }
-        return busy
-      }, [list, rollup, statuses])
-
-      // “Needs you” is the two states a person has to act on. Running work has a
-      // dot of its own but is not a request for the operator, so it stays out.
-      const needsAttention = useMemo(() => {
-        const ids = []
-        for (const id of list?.ids || []) {
-          const row = list?.byId?.[id]
-          if (!row || row.blank === true || row.origin === SUBAGENT_ORIGIN) continue
-          const dot = statusOfId(id).dot
-          if (dot === DOT.PENDING || dot === DOT.UNREAD) ids.push(id)
-        }
-        return orderByRecency([...new Set(ids)], list.byId)
-      }, [list, rollup, statuses])
-      const needsAttentionSet = useMemo(() => new Set(needsAttention), [needsAttention])
-
       const tree = useMemo(() => computeGroups({
         list,
         workspaces,
@@ -5027,18 +4830,16 @@ window.__ModuleLoader__.load({
         labels: { ungrouped: t('section.ungrouped') },
       }), [list, workspaces, orderBy, archivedFilter, workspaceState, currentId, expandedKeys, archivedWorkspaceIds, t])
 
-      // Every quick filter projects over the same tree instead of replacing it: the
-      // workspace and folder structure stays, only rows that fail a filter (and any
-      // group they empty out) drop away. The filters compose as an intersection.
-      const filteredTree = useMemo(() => {
-        if (!attentionOnly && priorityFilter.size === 0) return tree
+      // Priority filtering is applied first, so the attention count reflects what
+      // the user is actually looking at. Then “needs you” derives from that same
+      // visible set, never from the whole roster: an archived session, a session in
+      // an archived workspace, or one hidden by the priority filter must not raise
+      // the chip count or the row count.
+      const priorityFilteredTree = useMemo(() => {
+        if (priorityFilter.size === 0) return tree
         const keep = (id) => {
-          if (attentionOnly && !needsAttentionSet.has(id)) return false
-          if (priorityFilter.size > 0) {
-            const level = priorityLevel(priorities?.[id])
-            if (level === undefined || !priorityFilter.has(level)) return false
-          }
-          return true
+          const level = priorityLevel(priorities?.[id])
+          return level !== undefined && priorityFilter.has(level)
         }
         return {
           ...tree,
@@ -5047,7 +4848,49 @@ window.__ModuleLoader__.load({
             .map(group => ({ ...group, sessions: group.sessions.filter(keep) }))
             .filter(group => group.sessions.length > 0),
         }
-      }, [tree, attentionOnly, needsAttentionSet, priorityFilter, priorities])
+      }, [tree, priorityFilter, priorities])
+      const visibleBaseIds = useMemo(
+        () => [...priorityFilteredTree.pinned, ...priorityFilteredTree.groups.flatMap(group => group.sessions)],
+        [priorityFilteredTree],
+      )
+
+      // A session that needs attention must never be hidden behind a page. Both
+      // sets below read the visible base, so the page guard and the chip count
+      // agree with the rows they belong to.
+      const attention = useMemo(() => {
+        const busy = new Set()
+        for (const id of visibleBaseIds) {
+          if (statusOfId(id).dot !== DOT.IDLE) busy.add(id)
+        }
+        return busy
+      }, [visibleBaseIds, rollup, statuses])
+
+      // “Needs you” is the two states a person has to act on. Running work has a
+      // dot of its own but is not a request for the operator, so it stays out.
+      const needsAttention = useMemo(() => {
+        const ids = []
+        for (const id of visibleBaseIds) {
+          const dot = statusOfId(id).dot
+          if (dot === DOT.PENDING || dot === DOT.UNREAD) ids.push(id)
+        }
+        return orderByRecency([...new Set(ids)], list.byId)
+      }, [visibleBaseIds, list.byId, rollup, statuses])
+      const needsAttentionSet = useMemo(() => new Set(needsAttention), [needsAttention])
+
+      // Every quick filter projects over the same tree instead of replacing it: the
+      // workspace and folder structure stays, only rows that fail a filter (and any
+      // group they empty out) drop away. Priority already applied above.
+      const filteredTree = useMemo(() => {
+        if (!attentionOnly) return priorityFilteredTree
+        const keep = (id) => needsAttentionSet.has(id)
+        return {
+          ...priorityFilteredTree,
+          pinned: priorityFilteredTree.pinned.filter(keep),
+          groups: priorityFilteredTree.groups
+            .map(group => ({ ...group, sessions: group.sessions.filter(keep) }))
+            .filter(group => group.sessions.length > 0),
+        }
+      }, [priorityFilteredTree, attentionOnly, needsAttentionSet])
 
       // Grouping is a presentation choice over the filtered tree, never a second
       // list: “by priority” regroups the same rows into P1 → P4 (+ unlabelled), so
@@ -5074,6 +4917,15 @@ window.__ModuleLoader__.load({
         // would list the same row twice under a different heading.
         return { ...filteredTree, pinned: [], groups }
       }, [filteredTree, groupBy, priorities, t])
+
+      // One visibility set for every session surface after filtering. The command
+      // palette is a second list seat, not a second source of truth: local rows and
+      // host-search hits both pass through this set, so archiving a workspace or
+      // filtering by attention/priority hides the same sessions everywhere.
+      const visibleSessionIds = useMemo(() => new Set([
+        ...displayTree.pinned,
+        ...displayTree.groups.flatMap(group => group.sessions),
+      ]), [displayTree])
 
       const workspaceOf = useMemo(() => workspaceOfSession(workspaces), [workspaces])
       // The workspace holding the open session keeps its archive seat disabled: the
@@ -5571,7 +5423,7 @@ window.__ModuleLoader__.load({
           })
         }
         const sessions = Object.values(byId)
-          .filter(row => row && row.blank !== true && row.origin !== SUBAGENT_ORIGIN)
+          .filter(row => row && visibleSessionIds.has(row.id))
           .sort((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0))
           .slice(0, 200)
           .map(row => ({
@@ -5583,7 +5435,7 @@ window.__ModuleLoader__.load({
           }))
         return [...commands, ...sessions]
       }, [paletteOpen, byId, workspaces, currentId, currentWorkspaceId, t, archiveSession, open, startSession, priorityFilter,
-        pinSession, unpinSession, copyText, pinnedSet, workspaceLabelBySession, groupBy])
+        pinSession, unpinSession, copyText, pinnedSet, workspaceLabelBySession, groupBy, visibleSessionIds])
       // Opening a session from anywhere (a system notification, search, a link)
       // unfolds the blocks that hide its row and scrolls it into view. Only on a
       // change of the opened session: folding its block afterwards stays folded.
@@ -5726,12 +5578,31 @@ window.__ModuleLoader__.load({
           }))
       }
 
-      // Archiving a workspace writes only this plugin's projection set. A bulk
-      // selection is scoped to one workspace, so hiding that group also leaves the
-      // mode: the bar would otherwise operate on rows nobody can see.
-      const archiveWorkspace = (workspaceId) => {
-        setWorkspaceArchived(workspaceId, true)
-        if (bulk !== null && bulk.workspaceId === workspaceId) setBulk(null)
+      // Archiving a workspace writes only this plugin's projection set, but it is
+      // still a clear-out action: ask first and surface how many sessions would be
+      // hidden (especially running / waiting / unread ones).
+      const requestArchiveWorkspace = (workspaceId) => {
+        const workspace = workspaces.find(candidate => candidate.workspaceId === workspaceId)
+        const memberIds = workspace?.sessionIds || workspaceMembers.get(workspaceId) || []
+        const active = memberIds.filter((id) => {
+          const dot = (statusCache.get(id) ?? statusOfId(id)).dot
+          return dot !== DOT.IDLE
+        }).length
+        setWorkspaceArchiveConfirm({
+          workspaceId,
+          label: workspace?.title || workspace?.path || String(workspaceId),
+          total: memberIds.length,
+          active,
+        })
+      }
+
+      const confirmArchiveWorkspace = () => {
+        const request = workspaceArchiveConfirm
+        if (request === null) return
+        setWorkspaceArchiveConfirm(null)
+        setWorkspaceArchived(request.workspaceId, true)
+        if (bulk !== null && bulk.workspaceId === request.workspaceId) setBulk(null)
+        reportNotice?.(t('notice.workspaceArchived', { name: request.label }))
       }
 
       const renderGroup = (group) => {
@@ -5745,7 +5616,20 @@ window.__ModuleLoader__.load({
           expanded: collapsed[group.key] !== true,
           onToggle: key => setCollapsed(state => ({ ...state, [key]: state[key] !== true })),
           sessions: group.sessions,
-          renderRow: sessionId => renderRow(sessionId, group.workspaceId, group.sessions),
+          // Priority grouping is visual only: a level bucket spans workspaces, so
+          // each row must carry its own workspace identity and durable member order.
+          // Falling back to group.workspaceId (undefined on level buckets) used to
+          // disable drag, keyboard move and bulk selection inside that grouping.
+          renderRow: (sessionId) => {
+            if (typeof group.workspaceId === 'string') {
+              return renderRow(sessionId, group.workspaceId, group.sessions)
+            }
+            const workspaceId = workspaceOf.get(sessionId)
+            const order = workspaceId === undefined
+              ? group.sessions
+              : (workspaceMembers.get(workspaceId) ?? group.sessions)
+            return renderRow(sessionId, workspaceId, order)
+          },
           body: view === undefined || view === null ? undefined : renderFolderBody(group, view),
           // A workspace with no session at all is still rendered (see
           // computeGroups), so it needs its own rename entry and an "empty" line
@@ -5772,7 +5656,7 @@ window.__ModuleLoader__.load({
             archiveLabel: t('action.archiveWorkspace'),
             archiveBlockedLabel: t('action.archiveWorkspaceBlocked'),
             archiveBlocked: currentWorkspaceId === group.workspaceId,
-            onArchive: () => archiveWorkspace(group.workspaceId),
+            onArchive: () => requestArchiveWorkspace(group.workspaceId),
             t,
           }),
           emptyLabel: group.sessions.length === 0 ? t('empty.workspace') : undefined,
@@ -5910,7 +5794,6 @@ window.__ModuleLoader__.load({
                 // One view at a time: the archive list replaces priority instead of
                 // stacking under it.
                 setWorkspaceArchiveView(value => !value)
-                setPriorityView(false)
                 setAttentionOnly(false)
               }
               else if (id === 'yieldTakeover') setTakeover(false)
@@ -6129,13 +6012,15 @@ window.__ModuleLoader__.load({
           onClose: () => setPaletteOpen(false),
           // The host content index is the same search the sidebar uses; the palette
           // only re-shapes its rows so a hit opens like any other item.
-          onSearch: (term) => Promise.resolve(searchSessions(term)).then(result => (result?.items ?? []).map(item => ({
-            id: `session:${item.sessionId}`,
-            kind: 'session',
-            label: String(item.title ?? item.sessionId),
-            hint: item.snippet,
-            run: () => open(item.sessionId),
-          }))).catch(() => []),
+          onSearch: (term) => Promise.resolve(searchSessions(term)).then(result => (result?.items ?? [])
+            .filter(item => visibleSessionIds.has(item.sessionId))
+            .map(item => ({
+              id: `session:${item.sessionId}`,
+              kind: 'session',
+              label: String(item.title ?? item.sessionId),
+              hint: item.snippet,
+              run: () => open(item.sessionId),
+            }))).catch(() => []),
           t,
         }),
         // Bulk archive asks before it acts: the selection can be long, the action
@@ -6159,12 +6044,41 @@ window.__ModuleLoader__.load({
               onClick: () => {
                 const ids = bulkConfirm ?? []
                 setBulkConfirm(null)
-                setSelected(new Set())
                 Promise.resolve(archiveMany(ids)).then((result) => {
                   if (result?.failed > 0) reportFailure(new Error(t('notice.archiveBulkFailed', { n: result.failed })))
                 }).catch(reportFailure)
               },
             }, t('bulk.confirmAction')),
+          ),
+        )),
+        // Workspace projection archive is reversible but surprising on a single
+        // click; ask first and call out hidden sessions that are active or waiting.
+        h(Modal, {
+          open: workspaceArchiveConfirm !== null,
+          onClose: () => setWorkspaceArchiveConfirm(null),
+          title: t('workspaceArchive.confirmTitle'),
+          closeLabel: t('dialog.close'),
+        }, h('div', { className: 'dsm-confirm' },
+          h('p', { className: 'dsm-confirm-body' },
+            t('workspaceArchive.confirmBody', {
+              name: workspaceArchiveConfirm?.label ?? '',
+              n: workspaceArchiveConfirm?.total ?? 0,
+            })),
+          workspaceArchiveConfirm !== null && workspaceArchiveConfirm.active > 0
+            ? h('p', { className: 'dsm-confirm-body' },
+              t('workspaceArchive.confirmActive', { n: workspaceArchiveConfirm.active }))
+            : null,
+          h('div', { className: 'dsm-confirm-actions' },
+            h('button', {
+              type: 'button',
+              className: 'dsm-confirm-cancel',
+              onClick: () => setWorkspaceArchiveConfirm(null),
+            }, t('dialog.cancel')),
+            h('button', {
+              type: 'button',
+              className: 'dsm-confirm-danger',
+              onClick: confirmArchiveWorkspace,
+            }, t('workspaceArchive.confirmAction')),
           ),
         )),
         h(FolderDialog, {
@@ -6779,7 +6693,6 @@ window.__ModuleLoader__.load({
               }
               return result.value
             }),
-            searchResultLimit: ctx.sessions.searchResultLimit,
             pickDirectory: () => ctx.uiWorkspace.pickDirectory(),
             createWorkspace: input => ctx.workspaces.create(input),
             reportFailure: report,

@@ -143,9 +143,11 @@ test('the attention filter projects over the tree instead of replacing it', () =
   // The structure stays visible: only rows that fail the filter, and groups they
   // empty out, drop away. Review-later and auto-archive were removed in 0.6.0,
   // so neither may keep a store key. The priority filter uses the same projection.
+  assert.match(code, /const priorityFilteredTree = useMemo/)
+  assert.match(code, /const visibleBaseIds = useMemo/)
   assert.match(code, /const filteredTree = useMemo/)
-  assert.match(code, /if \(attentionOnly && !needsAttentionSet\.has\(id\)\) return false/)
-  assert.match(code, /if \(priorityFilter\.size > 0\)/)
+  assert.match(code, /const keep = \(id\) => needsAttentionSet\.has\(id\)/)
+  assert.match(code, /if \(priorityFilter\.size === 0\) return tree/)
   assert.match(code, /const \[priorityFilter, setPriorityFilter\] = useState/)
   assert.match(code, /onClick: \(\) => setAttentionOnly\(value => !value\)/)
   assert.doesNotMatch(code, /dsh-plugin:dsh-session-manager:review-later/)

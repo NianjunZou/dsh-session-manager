@@ -2371,3 +2371,158 @@ test('a pinned reorder that fails half-way pins back what it took away', async (
   for (const id of unpinned) assert.ok(repinned.includes(id), `${id} is pinned back`)
   assert.ok(unpinned.length > 0)
 })
+
+test('workspace archive confirms, hides, restores and the archived view opens', () => {
+  const applied = applyPlugin()
+  const region = renderRegion(applied)
+  const workspaceMenu = (tree, key) => {
+    let group = null
+    walk(tree, node => { if (node.props?.['data-dsm-group'] === key) group = node })
+    assert.ok(group, `workspace group ${key} renders`)
+    let menu = null
+    walk(group, node => {
+      if (node.type === 'stub-menu' && node.props.items?.some(item => item.id === 'select')) menu = node
+    })
+    return menu
+  }
+  const viewMenu = (tree) => {
+    let menu = null
+    walk(tree, node => {
+      if (node.type === 'stub-menu' && node.props.items?.some(item => item.id === 'orderUpdated')) menu = node
+    })
+    return menu
+  }
+  let tree = region.tree
+  const menu = workspaceMenu(tree, 'w2')
+  assert.ok(menu, 'workspace menu exposes archive')
+  menu.props.onSelect('archive')
+  tree = region.render().tree
+  assert.deepEqual(plain(applied.injected.workspaceArchiveStore.getSnapshot().workspaceIds), [],
+    'archiving opens a confirmation instead of hiding immediately')
+  let confirmModal = null
+  walk(tree, node => {
+    if (node.type === 'stub-modal' && node.props.open === true && node.props.title === 'workspaceArchive.confirmTitle') confirmModal = node
+  })
+  assert.ok(confirmModal, 'archive workspace confirmation renders')
+  let confirm = null
+  walk(confirmModal, node => { if (node.props?.className === 'dsm-confirm-danger') confirm = node })
+  assert.ok(confirm, 'archive workspace confirmation exposes its confirm action')
+  confirm.props.onClick()
+  tree = region.render().tree
+  assert.deepEqual(plain(applied.injected.workspaceArchiveStore.getSnapshot().workspaceIds), ['w2'])
+  let hiddenGroup = null
+  walk(tree, node => { if (node.props?.['data-dsm-group'] === 'w2') hiddenGroup = node })
+  assert.equal(hiddenGroup, null, 'confirmed workspace is hidden')
+
+  const views = viewMenu(tree)
+  assert.ok(views, 'view menu renders')
+  views.props.onSelect('workspaceArchiveOpen')
+  tree = region.render().tree
+  let restore = null
+  walk(tree, node => { if (node.props?.className === 'dsm-archive-restore') restore = node })
+  assert.ok(restore, 'archived workspace view opens without a ReferenceError')
+  restore.props.onClick()
+  tree = region.render().tree
+  assert.deepEqual(plain(applied.injected.workspaceArchiveStore.getSnapshot().workspaceIds), [])
+  let restoredGroup = null
+  walk(tree, node => { if (node.props?.['data-dsm-group'] === 'w2') restoredGroup = node })
+  assert.ok(restoredGroup, 'restored workspace returns to the tree')
+})
+
+test('command palette uses the same visibility projection for local rows and host search', async () => {
+  const applied = applyPlugin()
+  applied.injected.workspaceArchiveStore.set({ v: 1, workspaceIds: ['w2'] })
+  const region = renderRegion(applied)
+  let open = null
+  walk(region.tree, node => {
+    if (node.props?.className === 'dsm-head-action' && node.props.title === 'palette.open') open = node
+  })
+  assert.ok(open, 'header palette entry renders')
+  open.props.onClick()
+  let tree = region.render().tree
+  const paletteHas = (id) => {
+    let found = false
+    walk(tree, node => { if (node.props?.['data-dsm-palette'] === id) found = true })
+    return found
+  }
+  assert.equal(paletteHas('session:w2-a'), false, 'local palette list hides an archived workspace')
+  assert.equal(paletteHas('session:w1-a'), true)
+
+  applied.setSearchResult({
+    items: [
+      { sessionId: 'w2-a', snippet: 'from hidden workspace' },
+      { sessionId: 'w1-a', snippet: 'from visible workspace' },
+    ],
+    hasMore: false,
+  })
+  let input = null
+  walk(tree, node => { if (node.props?.className === 'dsm-palette-input') input = node })
+  assert.ok(input, 'palette input renders')
+  input.props.onChange({ target: { value: 'gamma' } })
+  tree = region.render().tree
+  await new Promise(resolve => setImmediate(resolve))
+  await new Promise(resolve => setImmediate(resolve))
+  tree = region.render().tree
+  assert.equal(paletteHas('session:w2-a'), false, 'host search hits also obey workspace visibility')
+  assert.equal(paletteHas('session:w1-a'), true)
+})
+
+test('priority grouping keeps row workspace identity for keyboard and drag moves', async () => {
+  const applied = applyPlugin()
+  applied.injected.priorityStore.set({ 'w1-a': 'p1', 'w1-b': 'p1', 'w2-a': 'p1' })
+  const region = renderRegion(applied)
+  let views = null
+  walk(region.tree, node => {
+    if (node.type === 'stub-menu' && node.props.items?.some(item => item.id === 'orderUpdated')) views = node
+  })
+  assert.ok(views)
+  views.props.onSelect('groupPriority')
+  const tree = region.render().tree
+  const row = rowsOf(tree).find(candidate => candidate.props['data-dsm-session'] === 'w1-b')
+  assert.ok(row, 'w1-b renders in a priority bucket')
+  assert.equal(typeof row.props.onPointerDown, 'function', 'priority rows remain draggable')
+  row.props.onKeyDown(withTarget(keyEvent('ArrowDown'), row))
+  await new Promise(resolve => setImmediate(resolve))
+  const calls = moves(applied.calls)
+  assert.equal(calls.length, 1)
+  assert.deepEqual(calls[0].slice(0, 3), ['insertSessionBefore', 'w1', 'w1-b'])
+  const rowMenu = menuOfRow(tree, 'w1-b')
+  assert.ok(rowMenu)
+  rowMenu.props.onSelect('moveDown')
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(moves(applied.calls).length, 2, 'row menu move reaches the host inside priority grouping')
+})
+
+test('needs-attention chip count and filtered rows share one visible set', () => {
+  const applied = applyPlugin()
+  const data = fixtures()
+  data.workspaces.archivedSessionIds = ['w1-c']
+  applied.injected.workspaceArchiveStore.set({ v: 1, workspaceIds: ['w2'] })
+  const statuses = new Map([
+    ['w1-a', { pendingInteraction: 'approval' }],
+    ['w1-c', { completionUnread: true }],
+    ['w2-a', { pendingInteraction: 'question' }],
+  ])
+  const render = () => applied.react.render(applied.registered.Component, {
+    wide: true,
+    expandSidebar: () => {},
+    useSessions: selector => selector(data.list),
+    useWorkspaces: selector => selector(data.workspaces),
+    useSessionStatus: selector => selector(statuses),
+    useJobs: selector => selector(data.jobs),
+    useNotice: selector => selector(undefined),
+    t: (key, params) => (params ? `${key}:${JSON.stringify(params)}` : key),
+    ...applied.injected,
+  }).tree
+  let tree = render()
+  let chip = null
+  walk(tree, node => {
+    if (node.props?.className === 'dsm-chip' && String(node.props.title ?? '').startsWith('attention.show')) chip = node
+  })
+  assert.ok(chip, 'needs-attention chip renders')
+  assert.match(chip.props.title, /"n":1/, 'archived session and archived workspace do not raise the count')
+  chip.props.onClick()
+  tree = render()
+  const ids = rowsOf(tree).map(row => row.props['data-dsm-session'])
+  assert.deepEqual(plain(ids), ['w1-a'], 'the filtered list contains exactly the counted rows')
+})

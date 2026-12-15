@@ -32,14 +32,12 @@ import {
   explainWorkspaceRenameFailure,
   buildFolderView,
   buildFolderViews,
-  buildSearchNodes,
   ARCHIVED_WORKSPACES_INIT,
   ARCHIVED_WORKSPACES_SCHEMA_VERSION,
   archivedWorkspaceIdsOf,
   archivedWorkspaceMembers,
   readArchivedWorkspaces,
   setWorkspaceArchived,
-  normalizeSearchText,
   createFolder,
   deleteFolder,
   folderNameError,
@@ -52,10 +50,6 @@ import {
   reorderFolder,
   requiredPageLimit,
   sanitizeFolderState,
-  sanitizeQuery,
-  searchTerms,
-  matchRanges,
-  contentSearchDisabled,
   workspaceLabelOf,
   workspacePaths,
   workspaceOfSession,
@@ -873,48 +867,11 @@ test('computeGroups hides an archived workspace and every session it holds', () 
   assert.deepEqual([...archivedWorkspaceMembers(undefined, ['w1'])], [])
 })
 
-test('buildSearchNodes hides an archived workspace under every archive filter', () => {
-  const snapshot = list([
-    { id: 'w1a', title: 'alpha note' },
-    { id: 'w2a', title: 'beta note' },
-  ])
-  const workspaces = [
-    { workspaceId: 'w1', title: 'alpha', sessionIds: ['w1a'] },
-    { workspaceId: 'w2', title: 'beta', sessionIds: ['w2a'] },
-  ]
-  // `w1a` is itself session-archived: under `only` the host filter would have
-  // surfaced it, so the empty result proves the workspace archive wins over the
-  // session filter instead of merely subtracting a group heading.
-  for (const [archivedFilter, expected] of [['default', ['w2a']], ['show', ['w2a']], ['only', []]]) {
-    const result = buildSearchNodes({
-      list: snapshot,
-      workspaces,
-      query: 'note',
-      items: [],
-      hasMore: false,
-      archivedSessionIds: ['w1a'],
-      archivedFilter,
-      archivedWorkspaceIds: ['w1'],
-    })
-    assert.deepEqual(result.nodes.map(node => node.id), expected, archivedFilter)
-    assert.equal(result.total, expected.length, archivedFilter)
-  }
-})
 
 /* ------------------------------------------------------------------ *
  * Paging and search
  * ------------------------------------------------------------------ */
 
-test('sanitizeQuery strips NUL and never splits a surrogate pair at the cap', () => {
-  assert.equal(sanitizeQuery('a\u0000b'), 'ab')
-  assert.equal(sanitizeQuery('abc', 5), 'abc')
-  assert.equal(sanitizeQuery('abcdef', 3), 'abc')
-  // An emoji is one astral character but two code units: the cap must back off
-  // rather than slice it in half.
-  const emoji = '\u{1F600}'
-  assert.equal(sanitizeQuery(`ab${emoji}cd`, 3), 'ab')
-  assert.equal(sanitizeQuery(`ab${emoji}cd`, 4), `ab${emoji}`)
-})
 
 test('explainRenameFailure names a preset the profile no longer mounts', () => {
   const preset = explainRenameFailure('resume failed for session "session-7bc8": RemoteError: Unknown agent preset: xingce')
@@ -987,107 +944,12 @@ test('workspaceLabelOf takes the final path segment for either separator', () =>
   assert.equal(workspaceLabelOf(undefined), '')
 })
 
-test('buildSearchNodes merges local title matches with content hits', () => {
-  const snapshot = list([
-    { id: 'alpha-one', displayTitle: 'Alpha one', updatedAt: 5 },
-    { id: 'beta', displayTitle: 'Beta', updatedAt: 9 },
-    { id: 'child', parentId: 'beta', origin: 'subagent', displayTitle: 'Alpha child' },
-    { id: 'blank', displayTitle: 'Alpha blank', blank: true },
-    { id: 'archived', displayTitle: 'Alpha archived', updatedAt: 1 },
-  ])
-  const result = buildSearchNodes({
-    list: snapshot,
-    workspaces: [{ workspaceId: 'w', title: 'alpha-project', path: '/tmp/alpha-project', sessionIds: ['alpha-one', 'beta'] }],
-    query: 'alpha',
-    items: [{ sessionId: 'beta', snippet: '…alpha in the log…' }],
-    hasMore: false,
-    limit: 10,
-    archivedSessionIds: ['archived'],
-    archivedFilter: 'default',
-  })
-  // `alpha-one` matches on title, `beta` on its workspace name, and both are
-  // ordered by recency; the content hit adds the snippet to the existing row.
-  assert.deepEqual(result.nodes.map(node => node.id), ['beta', 'alpha-one'])
-  assert.equal(result.nodes[0].snippet, '…alpha in the log…')
-  assert.equal(result.nodes[0].workspace, 'alpha-project')
-  // Subagent rows and blank placeholders never match.
-  assert.equal(result.nodes.some(node => node.id === 'child' || node.id === 'blank'), false)
-})
 
-test('buildSearchNodes matches normalized session IDs as well as title and workspace', () => {
-  const sessionId = 'S-ＡＰＩ-42'
-  const result = buildSearchNodes({
-    list: list([{ id: sessionId, displayTitle: '发布验收', updatedAt: 4 }]),
-    workspaces: [],
-    query: 'api 42',
-    items: [],
-    limit: 10,
-    archivedSessionIds: [],
-    archivedFilter: 'default',
-  })
-  assert.deepEqual(result.nodes.map(node => node.id), [sessionId])
-})
 
-test('normalizeSearchText folds width and case for candidate text', () => {
-  assert.equal(normalizeSearchText(' ＡＰＩ '), ' api ')
-})
-test('searchTerms normalizes width and case, and drops repeated terms', () => {
-  assert.deepEqual(searchTerms('  API  api  会话 '), ['api', '会话'])
-  assert.deepEqual(searchTerms('ＡＰＩ'), ['api'])
-  assert.deepEqual(searchTerms('   '), [])
-})
 
-test('matchRanges merges overlapping occurrences in text order', () => {
-  assert.deepEqual(matchRanges('Alpha alpha', ['alpha']), [[0, 5], [6, 11]])
-  assert.deepEqual(matchRanges('abcabc', ['abc', 'bca']), [[0, 6]])
-  assert.deepEqual(matchRanges('none', ['x']), [])
-  assert.deepEqual(matchRanges('abc', []), [])
-})
 
-test('contentSearchDisabled recognizes only the disabled-index rejection', () => {
-  assert.equal(contentSearchDisabled({ code: 'SESSION_QUERY_SEARCH_DISABLED' }), true)
-  assert.equal(contentSearchDisabled(new Error('session search is disabled: this deployment is local only')), true)
-  assert.equal(contentSearchDisabled(new Error('session-search SQLite index failed to open')), false)
-  assert.equal(contentSearchDisabled(undefined), false)
-})
 
-test('buildSearchNodes requires every term and reports highlight ranges', () => {
-  const snapshot = list([
-    { id: 'both', displayTitle: 'Alpha beta', updatedAt: 2 },
-    { id: 'one', displayTitle: 'Alpha only', updatedAt: 1 },
-  ])
-  const result = buildSearchNodes({
-    list: snapshot,
-    workspaces: [],
-    query: 'alpha BETA',
-    items: [],
-    limit: 10,
-    archivedSessionIds: [],
-    archivedFilter: 'default',
-  })
-  // AND, not OR: "beta" narrows the single-title match.
-  assert.deepEqual(result.nodes.map(node => node.id), ['both'])
-  assert.deepEqual(result.nodes[0].titleMatch, [[0, 5], [6, 10]])
-})
 
-test('buildSearchNodes honours the archived filter, the limit and hasMore', () => {
-  const snapshot = list([
-    { id: 'a', displayTitle: 'hit a', updatedAt: 3 },
-    { id: 'b', displayTitle: 'hit b', updatedAt: 2 },
-    { id: 'c', displayTitle: 'hit c', updatedAt: 1 },
-  ])
-  const base = {
-    list: snapshot, workspaces: [], query: 'hit', items: [], limit: 2,
-    archivedSessionIds: [], archivedFilter: 'default',
-  }
-  const limited = buildSearchNodes(base)
-  assert.deepEqual(limited.nodes.map(node => node.id), ['a', 'b'])
-  assert.equal(limited.truncated, true)
-  assert.equal(limited.hasMore, true)
-  assert.equal(limited.total, 3)
-  // An empty query is not a search.
-  assert.deepEqual(buildSearchNodes({ ...base, query: '   ' }).nodes, [])
-})
 
 test('the archived-only view keeps workspace grouping', () => {
   const snapshot = list([
@@ -1312,9 +1174,6 @@ test('locateSession names the blocks that hide a session', () => {
   assert.deepEqual(locateSession({ sessionId: 'b', groups, folderViews }), { groupKey: 'w1', folderKey: 'w1:f1' })
   assert.deepEqual(locateSession({ sessionId: 'c', groups, folderViews }), { groupKey: 'w2' })
   assert.deepEqual(locateSession({ sessionId: 'a', pinnedOrder: ['a'], groups }), { pinned: true })
-  const priorityLevels = { buckets: [{ level: 'p1', ids: ['c'] }], unmarked: ['a'] }
-  assert.deepEqual(locateSession({ sessionId: 'c', groups, priorityLevels, priorityView: true }), { level: 'p1' })
-  assert.deepEqual(locateSession({ sessionId: 'a', groups, priorityLevels, priorityView: true }), { level: 'unmarked' })
   assert.equal(locateSession({ sessionId: 'zz', groups }), undefined)
 })
 

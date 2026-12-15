@@ -1,5 +1,33 @@
 # Changelog
 
+## 0.6.1 - 2026-12-15
+
+### 修复（0.6.0 设计评审 P1）
+
+- **恢复视图**：移除 `workspaceArchiveOpen` 分支残留的未定义 `setPriorityView(false)`，
+  「已归档工作区」恢复入口不再抛 `ReferenceError`。
+- **批量归档确认**：移除确认回调里残留的未定义 `setSelected(new Set())`；确认后正确调用
+  `archiveMany`，批量归档恢复可用。
+- **命令面板可见性一致**：本地会话列表与宿主 `sessions.search` 命中都经过同一个
+  `visibleSessionIds`（归档会话、归档工作区成员与当前筛选隐藏的行不再出现在面板）。
+- **优先级分组保留行能力**：按优先级分组时每行按自身 `workspaceOf` 取工作区与成员顺序，
+  拖拽排序、Alt+↑/↓、行菜单移动、多选批量与目录操作重新到达宿主调用。
+- **「需要处理」计数同源**：`needsAttention` / `attention` 从 `priorityFilteredTree` 的可见集合
+  派生；徽标数字与过滤后可渲染行数一致，归档会话/归档工作区不进入计数。
+- **工作区归档确认**：归档前弹出确认，写明工作区与会话数，并提示其中运行中 / 等待输入 /
+  未读的会话数量；确认后才隐藏，当前会话所在工作区仍禁用。
+- **验证**：新增 4 条行为契约测试（归档确认→隐藏→恢复视图、命令面板可见性、优先级分组移动、
+  需要处理计数一致）。`npm run verify` 217 tests / 202 pass / 0 fail / 15 skipped；
+  `npm run verify:align` 在 `~/deepseek-harness-0.3.0-rc.2` 上 15/15 通过。
+
+### 清理
+
+- 删除已不在生产路径的 `buildSearchNodes` 及其本地搜索辅助函数与对应测试；
+  删除 `locateSession` 的旧 `priorityView` 分支与注入面未使用的 `searchResultLimit`。
+- 文档同步：新增 `docs/DESIGN-1.0-session-manager.md`、`docs/REVIEW-0.6.0-design.md`；
+  更新 `docs/DESIGN-0.6.0.md`、README/README_EN 与测试基线；`verify:align` 默认宿主
+  checkout 指向 `$HOME/deepseek-harness-0.3.0-rc.2`。
+
 ## 0.6.0 - 2026-12-15
 
 ### 新功能
