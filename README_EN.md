@@ -52,6 +52,15 @@ session order are always read from and written through host services. See
   host order, and the data lives in the namespaced plugin key
   `dsh-plugin:dsh-session-manager:folders`. Disable the plugin and the native list is complete;
   re-enable it and the folders return.
+- **Workspace archiving (0.6.0)**: the workspace header carries an archive button. Archiving takes
+  the whole group out of the list together with its sessions — they also leave search, the priority
+  view and the "needs attention" filter. The workspace holding the open session keeps
+  its seat disabled. View options gains an "Archived workspaces" entry that restores one group at a
+  time; archiving it again hides it again. The set lives in the namespaced plugin key
+  `dsh-plugin:dsh-session-manager:archived-workspaces` and names host workspace IDs only: workspace
+  records, membership and session archive flags are never written. This is presentation hiding, not
+  a privacy boundary — logs and files stay on disk, and disabling the plugin brings every group back
+  through the native browser.
 - **Two folding sections with sticky headers** ("pinned" and "project sessions", the latter folds
   every workspace group at once). Section bands, directory rows and session rows are three
   visually distinct levels; rows hanging straight off a heading keep a shallow indent, matching

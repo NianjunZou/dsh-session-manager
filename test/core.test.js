@@ -27,18 +27,18 @@ import {
   CONFIG_DEFAULT,
   assignSession,
   assignSessions,
-  autoArchiveCandidates,
-  readAutoArchive,
   readTakeover,
   explainRenameFailure,
   explainWorkspaceRenameFailure,
   buildFolderView,
   buildFolderViews,
   buildSearchNodes,
-  REVIEW_INIT,
-  readReviewState,
-  reviewIdsOf,
-  setReviewLater,
+  ARCHIVED_WORKSPACES_INIT,
+  ARCHIVED_WORKSPACES_SCHEMA_VERSION,
+  archivedWorkspaceIdsOf,
+  archivedWorkspaceMembers,
+  readArchivedWorkspaces,
+  setWorkspaceArchived,
   normalizeSearchText,
   createFolder,
   deleteFolder,
@@ -811,6 +811,96 @@ test('computeGroups keeps a workspace that holds no session at all', () => {
   assert.ok(!tree.groups.some(group => group.key === ''))
 })
 
+test('archived-workspace state is versioned and a future schema stays read-only', () => {
+  assert.deepEqual(readArchivedWorkspaces(undefined), { mode: 'empty', state: ARCHIVED_WORKSPACES_INIT })
+  assert.deepEqual(readArchivedWorkspaces(null), { mode: 'empty', state: ARCHIVED_WORKSPACES_INIT })
+  assert.equal(readArchivedWorkspaces({ v: ARCHIVED_WORKSPACES_SCHEMA_VERSION, workspaceIds: ['w1'] }).mode, 'ok')
+  // Duplicates, empty strings and non-strings never reach the projection.
+  assert.deepEqual(
+    readArchivedWorkspaces({ v: ARCHIVED_WORKSPACES_SCHEMA_VERSION, workspaceIds: ['w1', 'w1', '', 7] }).state.workspaceIds,
+    ['w1'],
+  )
+  assert.equal(readArchivedWorkspaces({ v: ARCHIVED_WORKSPACES_SCHEMA_VERSION + 1, workspaceIds: ['w2'] }).mode, 'readonly')
+  assert.equal(readArchivedWorkspaces({ v: 'x' }).mode, 'readonly')
+  assert.equal(readArchivedWorkspaces([]).mode, 'readonly')
+})
+
+test('setWorkspaceArchived adds, removes and keeps the host id verbatim', () => {
+  const one = setWorkspaceArchived(ARCHIVED_WORKSPACES_INIT, 'w1', true)
+  assert.deepEqual([...archivedWorkspaceIdsOf(one)], ['w1'])
+  // Re-archiving an already archived id is a no-op, not a rewrite.
+  assert.equal(setWorkspaceArchived(one, 'w1', true), one)
+  // Restoring the last id returns the canonical empty state.
+  assert.equal(setWorkspaceArchived(one, 'w1', false), ARCHIVED_WORKSPACES_INIT)
+  assert.equal(setWorkspaceArchived(ARCHIVED_WORKSPACES_INIT, '', true), ARCHIVED_WORKSPACES_INIT)
+  // A read-only (future-schema) state is never written.
+  const future = { v: ARCHIVED_WORKSPACES_SCHEMA_VERSION + 1, workspaceIds: ['w9'] }
+  assert.equal(setWorkspaceArchived(future, 'w1', true), future)
+})
+
+test('computeGroups hides an archived workspace and every session it holds', () => {
+  const snapshot = list([
+    { id: 'w1a', updatedAt: 1 },
+    { id: 'p1', updatedAt: 3 },
+    { id: 'w2a', updatedAt: 2 },
+  ])
+  const workspaces = [
+    { workspaceId: 'w1', title: 'alpha', path: '/tmp/alpha', sessionIds: ['w1a', 'p1'] },
+    { workspaceId: 'w2', title: 'beta', path: '/tmp/beta', sessionIds: ['w2a'] },
+  ]
+  const input = {
+    list: snapshot,
+    workspaces,
+    orderBy: 'manual',
+    archivedFilter: 'default',
+    pinnedSessionIds: ['p1'],
+    archivedSessionIds: [],
+    labels: { ungrouped: '未分组' },
+  }
+  const tree = computeGroups({ ...input, archivedWorkspaceIds: ['w1'] })
+  assert.deepEqual(tree.groups.map(group => group.key), ['w2'])
+  // A pin inside the archived workspace leaves the pinned block as well: the
+  // user asked for the whole workspace to disappear, not just its group row.
+  assert.deepEqual(tree.pinned, [])
+  // Without the archive set the same host snapshot still renders both groups.
+  assert.deepEqual(
+    computeGroups({ ...input, archivedWorkspaceIds: [] }).groups.map(group => group.key),
+    ['w1', 'w2'],
+  )
+  assert.deepEqual([...archivedWorkspaceMembers(workspaces, ['w1'])].sort(), ['p1', 'w1a'])
+  // Unknown ids and absent membership are not errors.
+  assert.deepEqual([...archivedWorkspaceMembers(workspaces, ['nope'])], [])
+  assert.deepEqual([...archivedWorkspaceMembers(undefined, ['w1'])], [])
+})
+
+test('buildSearchNodes hides an archived workspace under every archive filter', () => {
+  const snapshot = list([
+    { id: 'w1a', title: 'alpha note' },
+    { id: 'w2a', title: 'beta note' },
+  ])
+  const workspaces = [
+    { workspaceId: 'w1', title: 'alpha', sessionIds: ['w1a'] },
+    { workspaceId: 'w2', title: 'beta', sessionIds: ['w2a'] },
+  ]
+  // `w1a` is itself session-archived: under `only` the host filter would have
+  // surfaced it, so the empty result proves the workspace archive wins over the
+  // session filter instead of merely subtracting a group heading.
+  for (const [archivedFilter, expected] of [['default', ['w2a']], ['show', ['w2a']], ['only', []]]) {
+    const result = buildSearchNodes({
+      list: snapshot,
+      workspaces,
+      query: 'note',
+      items: [],
+      hasMore: false,
+      archivedSessionIds: ['w1a'],
+      archivedFilter,
+      archivedWorkspaceIds: ['w1'],
+    })
+    assert.deepEqual(result.nodes.map(node => node.id), expected, archivedFilter)
+    assert.equal(result.total, expected.length, archivedFilter)
+  }
+})
+
 /* ------------------------------------------------------------------ *
  * Paging and search
  * ------------------------------------------------------------------ */
@@ -857,41 +947,6 @@ test('readTakeover yields only on an explicit off', () => {
   assert.equal(readTakeover({ mode: 'on' }), 'on')
   assert.equal(readTakeover({ mode: 'off' }), 'off')
   assert.equal(readTakeover({ mode: 'OFF' }), 'on')
-})
-
-test('readAutoArchive accepts whole days only and otherwise stays off', () => {
-  assert.deepEqual(readAutoArchive(undefined), { days: null })
-  assert.deepEqual(readAutoArchive({ days: 7 }), { days: 7 })
-  for (const days of [0, -1, 1.5, '7', 366, NaN, null]) {
-    assert.deepEqual(readAutoArchive({ days }), { days: null })
-  }
-})
-
-test('autoArchiveCandidates skips pinned, archived, current, running and subagent rows', () => {
-  const now = 10 * 24 * 60 * 60 * 1000
-  const day = 24 * 60 * 60 * 1000
-  const snapshot = list([
-    { id: 'old', displayTitle: 'old', updatedAt: now - 10 * day },
-    { id: 'recent', displayTitle: 'recent', updatedAt: now - 1 * day },
-    { id: 'pinned', displayTitle: 'pinned', updatedAt: now - 10 * day },
-    { id: 'archived', displayTitle: 'archived', updatedAt: now - 10 * day },
-    { id: 'current', displayTitle: 'current', updatedAt: now - 10 * day },
-    { id: 'running', displayTitle: 'running', updatedAt: now - 10 * day },
-    { id: 'child', parentId: 'old', origin: 'subagent', displayTitle: 'child', updatedAt: now - 10 * day },
-    { id: 'blank', displayTitle: 'blank', blank: true, updatedAt: now - 10 * day },
-  ])
-  const ids = autoArchiveCandidates({
-    list: snapshot,
-    archivedSessionIds: ['archived'],
-    pinnedSessionIds: ['pinned'],
-    currentId: 'current',
-    busy: new Set(['running']),
-    days: 7,
-    now,
-  })
-  assert.deepEqual(ids, ['old'])
-  // A policy of "off" archives nothing at all.
-  assert.deepEqual(autoArchiveCandidates({ list: snapshot, days: null, now }), [])
 })
 
 test('requiredPageLimit raises the page to the last session that needs attention', () => {
@@ -971,18 +1026,6 @@ test('buildSearchNodes matches normalized session IDs as well as title and works
     archivedFilter: 'default',
   })
   assert.deepEqual(result.nodes.map(node => node.id), [sessionId])
-})
-
-test('review-later state is versioned, sanitized, and immutable on no-op', () => {
-  assert.deepEqual(readReviewState(undefined), { mode: 'empty', state: REVIEW_INIT })
-  const state = readReviewState({ v: 1, ids: ['a', 'a', '', '__proto__', 'b'] })
-  assert.deepEqual(state.state.ids, ['a', 'b'])
-  assert.deepEqual([...reviewIdsOf(state.state)], ['a', 'b'])
-  const marked = setReviewLater(state.state, 'c', true)
-  assert.deepEqual(marked.ids, ['a', 'b', 'c'])
-  assert.equal(setReviewLater(marked, 'c', true), marked)
-  assert.deepEqual(setReviewLater(marked, 'b', false).ids, ['a', 'c'])
-  assert.equal(readReviewState({ v: 2, ids: ['future'] }).mode, 'readonly')
 })
 
 test('normalizeSearchText folds width and case for candidate text', () => {

@@ -567,7 +567,7 @@ export function isVisibleMember(id, input) {
  * the workspace is empty when it is not. The ungrouped bucket has no such seat
  * and still disappears when it is empty.
  *
- * @param {object} input - `{ list, workspaces, orderBy, archivedFilter, currentId, expandedKeys }`.
+ * @param {object} input - `{ list, workspaces, orderBy, archivedFilter, currentId, expandedKeys, archivedWorkspaceIds }`.
  * @returns {{pinned: string[], groups: Array<object>, total: number}}
  */
 export function computeGroups(input) {
@@ -584,14 +584,19 @@ export function computeGroups(input) {
   }
   const archivedSet = new Set(archivedSessionIds)
   const pinnedSet = new Set(pinnedSessionIds)
+  // A workspace archived through this plugin keeps its host record, membership
+  // and session archive flags. Only this projection drops it, together with
+  // every session it holds, so nothing about it leaks into another view.
+  const archivedWorkspaceSet = new Set(input.archivedWorkspaceIds || [])
+  const hiddenByWorkspace = archivedWorkspaceMembers(workspaces, archivedWorkspaceSet)
   const accounted = new Set()
   for (const workspace of workspaces) for (const id of workspace.sessionIds || []) accounted.add(id)
 
-  const pinned = pinnedSessionIds.filter(id => isVisibleMember(id, view) && !archivedSet.has(id))
+  const pinned = pinnedSessionIds.filter(id => isVisibleMember(id, view) && !archivedSet.has(id) && !hiddenByWorkspace.has(id))
 
   const groups = []
   const build = (key, workspaceId, label, cwd, memberIds, keepEmpty = false) => {
-    const visible = memberIds.filter(id => isVisibleMember(id, view))
+    const visible = memberIds.filter(id => isVisibleMember(id, view) && !hiddenByWorkspace.has(id))
     const ordered = orderMembers({
       memberIds: visible,
       orderBy: input.orderBy,
@@ -617,6 +622,7 @@ export function computeGroups(input) {
   }
 
   for (const workspace of workspaces) {
+    if (archivedWorkspaceSet.has(workspace.workspaceId)) continue
     const title = workspace.title || workspace.path || String(workspace.workspaceId)
     build(
       String(workspace.workspaceId),
@@ -1247,63 +1253,101 @@ export function sanitizeQuery(value, maxUnits = SEARCH_QUERY_MAX_UNITS) {
   return withoutNul.slice(0, end)
 }
 
-/** Current persisted schema for the plugin-owned review-later set. */
-export const REVIEW_SCHEMA_VERSION = 1
-/** Immutable empty review-later state, also the store's initial value. */
-export const REVIEW_INIT = Object.freeze({
-  v: REVIEW_SCHEMA_VERSION,
-  ids: Object.freeze([]),
+/** Current persisted schema for the plugin-owned archived-workspace set. */
+export const ARCHIVED_WORKSPACES_SCHEMA_VERSION = 1
+/** Immutable empty archived-workspace state, also the store's initial value. */
+export const ARCHIVED_WORKSPACES_INIT = Object.freeze({
+  v: ARCHIVED_WORKSPACES_SCHEMA_VERSION,
+  workspaceIds: Object.freeze([]),
 })
 
 /**
- * Classify and sanitize the review-later store without ever mutating its input.
- * A future schema is read-only so an older plugin cannot erase newer marks.
+ * Classify and sanitize the archived-workspace store without mutating its input.
+ *
+ * The host owns workspace records and exposes no workspace-level archive flag,
+ * so this set is plugin-only user data: it names host workspace IDs (never a
+ * second ID) and only removes groups from this plugin's own projection. Host
+ * records, membership and the session archive set stay untouched. A future
+ * schema is read-only so an older plugin cannot erase newer marks.
+ *
  * @param {unknown} raw - persisted store value.
  * @returns {{mode: 'empty'|'ok'|'readonly', reason?: 'newer'|'unrecognized', state: object}}
  */
-export function readReviewState(raw) {
-  if (raw === undefined || raw === null || raw === REVIEW_INIT) return { mode: 'empty', state: REVIEW_INIT }
-  if (!isPlainObject(raw)) return { mode: 'readonly', reason: 'unrecognized', state: REVIEW_INIT }
-  if (raw.v !== REVIEW_SCHEMA_VERSION) {
-    return Number.isInteger(raw.v) && raw.v > REVIEW_SCHEMA_VERSION
-      ? { mode: 'readonly', reason: 'newer', state: REVIEW_INIT }
-      : { mode: 'readonly', reason: 'unrecognized', state: REVIEW_INIT }
+export function readArchivedWorkspaces(raw) {
+  if (raw === undefined || raw === null || raw === ARCHIVED_WORKSPACES_INIT) {
+    return { mode: 'empty', state: ARCHIVED_WORKSPACES_INIT }
   }
-  const ids = []
+  if (!isPlainObject(raw)) return { mode: 'readonly', reason: 'unrecognized', state: ARCHIVED_WORKSPACES_INIT }
+  if (raw.v !== ARCHIVED_WORKSPACES_SCHEMA_VERSION) {
+    return Number.isInteger(raw.v) && raw.v > ARCHIVED_WORKSPACES_SCHEMA_VERSION
+      ? { mode: 'readonly', reason: 'newer', state: ARCHIVED_WORKSPACES_INIT }
+      : { mode: 'readonly', reason: 'unrecognized', state: ARCHIVED_WORKSPACES_INIT }
+  }
+  const workspaceIds = []
   const seen = new Set()
-  for (const id of Array.isArray(raw.ids) ? raw.ids : []) {
+  for (const id of Array.isArray(raw.workspaceIds) ? raw.workspaceIds : []) {
     if (!isSafeKey(id) || seen.has(id)) continue
     seen.add(id)
-    ids.push(id)
+    workspaceIds.push(id)
   }
-  return ids.length === 0 ? { mode: 'ok', state: REVIEW_INIT } : { mode: 'ok', state: { v: REVIEW_SCHEMA_VERSION, ids } }
+  return workspaceIds.length === 0
+    ? { mode: 'ok', state: ARCHIVED_WORKSPACES_INIT }
+    : { mode: 'ok', state: { v: ARCHIVED_WORKSPACES_SCHEMA_VERSION, workspaceIds } }
 }
 
 /**
- * Return the valid session IDs in a review-later snapshot.
+ * Return the archived workspace IDs in a snapshot.
  * @param {unknown} raw - persisted store value.
- * @returns {Set<string>} marked session IDs.
+ * @returns {Set<string>} archived host workspace IDs.
  */
-export function reviewIdsOf(raw) {
-  return new Set(readReviewState(raw).state.ids)
+export function archivedWorkspaceIdsOf(raw) {
+  return new Set(readArchivedWorkspaces(raw).state.workspaceIds)
 }
 
 /**
- * Mark or unmark one session in a writable v1 state.
- * @param {object} state - a sanitized v1 review state.
- * @param {string} sessionId - Host session ID.
- * @param {boolean} marked - whether the session should remain for later review.
+ * Archive or restore one workspace in a writable v1 state.
+ *
+ * Archiving is a projection switch, not a host write: the workspace record,
+ * its sessions and the host archive set are left exactly as they were, so
+ * restoring is a single removal from this set.
+ *
+ * @param {object} state - a sanitized v1 archived-workspace state.
+ * @param {string} workspaceId - host workspace ID.
+ * @param {boolean} archived - whether the group should stay out of the list.
  * @returns {object} the next state, or the same reference when unchanged/invalid.
  */
-export function setReviewLater(state, sessionId, marked) {
-  if (!isPlainObject(state) || state.v !== REVIEW_SCHEMA_VERSION || !isSafeKey(sessionId)) return state
-  const current = Array.isArray(state.ids) ? state.ids.filter(isSafeKey) : []
+export function setWorkspaceArchived(state, workspaceId, archived) {
+  if (!isPlainObject(state) || state.v !== ARCHIVED_WORKSPACES_SCHEMA_VERSION || !isSafeKey(workspaceId)) return state
+  const current = Array.isArray(state.workspaceIds) ? state.workspaceIds.filter(isSafeKey) : []
   const ids = new Set(current)
-  if (marked === true) ids.add(sessionId)
-  else ids.delete(sessionId)
+  if (archived === true) ids.add(workspaceId)
+  else ids.delete(workspaceId)
   const next = [...ids]
   if (next.length === current.length && next.every((id, index) => id === current[index])) return state
-  return next.length === 0 ? REVIEW_INIT : { v: REVIEW_SCHEMA_VERSION, ids: next }
+  return next.length === 0 ? ARCHIVED_WORKSPACES_INIT : { v: ARCHIVED_WORKSPACES_SCHEMA_VERSION, workspaceIds: next }
+}
+
+/**
+ * Session IDs that belong to an archived workspace.
+ *
+ * Archiving a workspace hides the whole group, and its sessions leave every
+ * cross-workspace surface with it, so the rendered tree and the search
+ * projection share this one membership set instead of each deciding again.
+ * Host state is never touched.
+ *
+ * @param {Array<object>} workspaces - host workspace records.
+ * @param {Iterable<string>} archivedIds - archived host workspace IDs.
+ * @returns {Set<string>} member session IDs to hide.
+ */
+export function archivedWorkspaceMembers(workspaces, archivedIds) {
+  const archived = new Set(archivedIds || [])
+  const members = new Set()
+  if (archived.size === 0) return members
+  for (const workspace of workspaces || []) {
+    if (!workspace || !isSafeKey(workspace.workspaceId) || !archived.has(workspace.workspaceId)) continue
+    for (const id of workspace.sessionIds || []) if (isSafeKey(id)) members.add(id)
+  }
+  return members
 }
 
 /**
@@ -1757,29 +1801,6 @@ export function readTakeover(raw) {
   return raw?.mode === 'off' ? 'off' : 'on'
 }
 
-/** Default auto-archive policy: off until the operator turns it on. */
-export const AUTO_ARCHIVE_INIT = Object.freeze({ days: null })
-/** The longest idle window a reasonable policy would ask for (one year). */
-export const AUTO_ARCHIVE_MAX_DAYS = 365
-const DAY_MS = 24 * 60 * 60 * 1000
-
-/**
- * Read the stored auto-archive policy.
- *
- * Only a positive whole number of days is a policy; anything else (a missing
- * key, a stale shape, `0`, a negative, a float) means "off", so a bad value can
- * never archive more than the operator asked for.
- * @param {unknown} raw - the stored value.
- * @returns {{days: number|null}} the normalized policy.
- */
-export function readAutoArchive(raw) {
-  const days = raw?.days
-  if (typeof days !== 'number' || !Number.isInteger(days) || days < 1 || days > AUTO_ARCHIVE_MAX_DAYS) {
-    return AUTO_ARCHIVE_INIT
-  }
-  return { days }
-}
-
 /* ------------------------------------------------------------------ *
  * Appearance configuration
  *
@@ -1912,35 +1933,6 @@ export function appearanceStyle(state) {
 }
 
 /**
- * Sessions an auto-archive sweep may archive right now.
- *
- * Archive is reversible, so the sweep is allowed to be eager about idle
- * sessions — but it never touches a pinned, archived, current, running or
- * subagent row, because those are either deliberate or not the operator's to
- * file away.
- * @param {object} input - `{ list, archivedSessionIds, pinnedSessionIds, currentId, busy, days, now }`.
- * @returns {string[]} ids to archive, oldest activity first.
- */
-export function autoArchiveCandidates(input) {
-  const { list, archivedSessionIds, pinnedSessionIds, currentId, busy, days, now } = input
-  if (typeof days !== 'number' || !Number.isInteger(days) || days < 1) return []
-  const byId = list?.byId || {}
-  const archived = new Set(archivedSessionIds || [])
-  const pinned = new Set(pinnedSessionIds || [])
-  const running = busy instanceof Set ? busy : new Set(busy || [])
-  const cutoff = now - days * DAY_MS
-  const candidates = []
-  for (const id of list?.ids || []) {
-    const row = byId[id]
-    if (!row || row.blank === true || row.origin === SUBAGENT_ORIGIN) continue
-    if (archived.has(id) || pinned.has(id) || running.has(id) || id === currentId) continue
-    if (!Number.isFinite(row.updatedAt) || row.updatedAt >= cutoff) continue
-    candidates.push(id)
-  }
-  return candidates.sort((a, b) => (byId[a].updatedAt ?? 0) - (byId[b].updatedAt ?? 0))
-}
-
-/**
  * Split a block into the rows it shows and the count it hides.
  * @param {readonly string[]} ids - members in render order.
  * @param {number} limit - the operator's page size.
@@ -1986,7 +1978,7 @@ export function workspaceLabelOf(cwd) {
  * so a two-word query narrows instead of widening. Blank placeholders never
  * match, because their canonical title is localized.
  *
- * @param {object} input - `{ list, workspaces, query, items, hasMore, limit, archivedSessionIds, archivedFilter, currentId, labels }`.
+ * @param {object} input - `{ list, workspaces, query, items, hasMore, limit, archivedSessionIds, archivedFilter, archivedWorkspaceIds, currentId, labels }`.
  * @returns {{nodes: Array<object>, hasMore: boolean, total: number, truncated: boolean}}
  */
 export function buildSearchNodes(input) {
@@ -1996,6 +1988,10 @@ export function buildSearchNodes(input) {
   const byId = list?.byId || {}
   const archived = new Set(input.archivedSessionIds || [])
   const filter = input.archivedFilter || ARCHIVED_FILTER.DEFAULT
+  // Sessions of an archived workspace are gone from search too, whichever
+  // session-archive filter is active: the user asked for the whole workspace
+  // to disappear, not for its rows to move into the archived list.
+  const hiddenByWorkspace = archivedWorkspaceMembers(input.workspaces || [], input.archivedWorkspaceIds || [])
 
   const accountLabel = new Map()
   for (const workspace of input.workspaces || []) {
@@ -2006,6 +2002,7 @@ export function buildSearchNodes(input) {
     const row = byId[id]
     if (!row || row.blank === true) return false
     if (row.origin === SUBAGENT_ORIGIN) return false
+    if (hiddenByWorkspace.has(id)) return false
     const isArchived = archived.has(id)
     if (filter === ARCHIVED_FILTER.ONLY) return isArchived
     if (filter === ARCHIVED_FILTER.SHOW) return true

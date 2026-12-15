@@ -83,20 +83,13 @@ bundle 条目互相覆盖。
    与实际发布内容一致。
 4. 在真实应用里试用数日无回归（见 `docs/ACCEPTANCE-0.1.7.md` §5）。
 
-版本口径（与 `CONTRIBUTING.md` 一致）：第二位跟着 DSH 版本线走（`0.4.x` → DSH `0.2.2`，`0.5.x` → DSH `0.2.3`），
-第三位只放修复。发布前确认 `package.json`、`CHANGELOG.md` 顶部小节与 git tag `v<version>` 三处一致；
-跨线发版（如 `0.4.x` → `0.5.x`）单独发一版，并在 CHANGELOG 写明宿主下限。
-
 发布：
 
 ```bash
 npm run verify                       # 最后一轮门禁
 npm pack --dry-run                   # 确认打包清单（不含 dev/、test/、node_modules）
-npm publish --access public --registry=https://registry.npmjs.org/   # 作用域包必须 public，且必须走官方源
+npm publish --access public          # 作用域包必须 public
 ```
-
-本机默认 registry 若指向镜像，镜像可能返回损坏的 tarball（`EINTEGRITY`）：发布与安装都显式带
-`--registry=https://registry.npmjs.org/`，或把 `@pianner` 作用域固定到官方源。
 
 发布后可选：把 profile 里的 `link:` 换成版本号（`dsh plugin --profile <name> add @pianner/dsh-session-manager@<version>`），
 让后续升级走 npm 通道而不是本地路径。

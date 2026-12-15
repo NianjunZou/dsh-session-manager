@@ -29,7 +29,7 @@ const code = readFileSync(new URL('../client/client.js', import.meta.url), 'utf8
  * compatibility note whenever the maintained baseline moves; the lane verifies
  * one release at a time by design.
  */
-const RELEASE = '0.2.3-alpha.3'
+const RELEASE = '0.3.0-rc.2'
 
 const skip = source === undefined
   ? 'set DSH_SOURCE=<dsh checkout> to run the exact-source alignment lane'
@@ -129,12 +129,12 @@ function inRange(version, lower, upper) {
 test('the claimed DSH release is the checkout under test', { skip }, () => {
   // The declared range must *cover* the release we verified against.
   const range = pkg.peerDependencies['@deepseek-ai/dsh-client-ui-slots']
-  assert.match(range, /^>=0\.2\.3-alpha\.3 <0\.3\.0-0$/)
+  assert.match(range, /^>=0\.3\.0-rc\.1 <0\.4\.0-0$/)
   const slots = workspacePackages().get('@deepseek-ai/dsh-client-ui-slots')
   assert.ok(slots, 'the checkout must contain the slots package')
   assert.equal(slots.manifest.version, RELEASE)
   // A range that covers the release must also be the version we write down.
-  assert.match(pkg.peerDependencies['@deepseek-ai/dsh-client-ui-slots'], /0\.2\.3-alpha\.3/)
+  assert.match(pkg.peerDependencies['@deepseek-ai/dsh-client-ui-slots'], /0\.3\.0-rc\.1/)
 })
 
 test('every declared client inject row resolves to a real package', { skip }, () => {
@@ -158,7 +158,7 @@ test('every peer range accepts the checkout it claims to support', { skip }, () 
       continue
     }
     assert.equal(found.manifest.version, RELEASE, `${name} version moved`)
-    assert.equal(range, '>=0.2.3-alpha.3 <0.3.0-0', `${name} range changed`)
+    assert.equal(range, '>=0.3.0-rc.1 <0.4.0-0', `${name} range changed`)
   }
 })
 
@@ -308,13 +308,19 @@ test('the job roster shape we fold is unchanged', { skip }, () => {
   const jobsClient = read('packages/client/ui-jobs/src/client/index.ts')
   assert.match(jobsClient, /inject = \[\s*'jobs'/)
   assert.match(jobsClient, /hooks: \{ jobs: ctx\.jobs\.state \}/)
-  const jobList = read('packages/client/ui-jobs/src/client/JobsSection.tsx')
-  assert.match(jobList, /useJobs\(state => state\.rows\[sessionId\]\)/)
+  // 0.3.0 renamed the jobs surface from JobsSection to JobActivityViews; the
+  // roster is still folded the same way, so the lane reads the new file.
+  const jobList = read('packages/client/ui-jobs/src/client/JobActivityViews.tsx')
+  // 0.3.0 added the roster lookup's optional chain and a per-row filter; what
+  // this lane locks is the source of the rows, not the downstream projection.
+  assert.match(jobList, /useJobs\(state => state\.rows\[sessionId\]/)
   // The roster is materialized per watched session, so a surface that folds
-  // `rows` without opening a watch sees an empty roster forever. The call this
-  // plugin makes is the one the shipped control makes.
-  assert.match(jobList, /useEffect\(\(\) => watchRows\(sessionId\), \[sessionId, watchRows\]\)/)
-  assert.match(jobsClient, /watchRows: sessionId => ctx\.jobs\.watchRows\(sessionId\)/)
+  // `rows` without opening a watch sees an empty roster forever. 0.3.0 moved the
+  // shipped watch into the surface's subscribe callback; the call the plugin
+  // makes is still the same one.
+  assert.match(jobsClient, /jobs\.watchRows\(sessionId\)/)
+  // 0.3.0 dropped the `watchRows` re-export from the ui-jobs client surface; the
+  // call above and the service signature below are what the plugin depends on.
   assert.match(read('packages/api/job-controller/src/client/service.ts'),
     /watchRows\(sessionId: SessionId\): \(\) => void/)
   assert.match(code, /jobsSnapshot\?\.rows/)
@@ -369,5 +375,6 @@ test('the peer range covers the checkout and excludes the next minor prerelease'
   assert.ok(bounds, `unexpected peer range shape: ${range}`)
   const [, lower, upper] = bounds
   assert.equal(inRange(RELEASE, lower, upper), true, `${RELEASE} must satisfy ${range}`)
-  assert.equal(inRange('0.3.0-alpha.0', lower, upper), false, 'the next minor prerelease must stay out')
+  assert.equal(inRange('0.3.0-alpha.0', lower, upper), false, 'a prerelease below the baseline must stay out')
+  assert.equal(inRange('0.4.0-alpha.0', lower, upper), false, 'the next minor prerelease must stay out')
 })

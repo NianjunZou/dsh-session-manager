@@ -523,16 +523,6 @@ test('a refused content search keeps the host error code', async () => {
   await assert.rejects(applied.injected.searchSessions('alpha'), (error) => error.code === undefined && error.message === 'boom')
 })
 
-test('a slow or disabled content index degrades to local matches without latching', () => {
-  const code = bundle
-  // Slow: still-pending searches are reported, local matches stay, the request keeps running.
-  assert.match(code, /phase: 'slow'/)
-  assert.match(code, /search\.phase === 'slow' \? h\('div', \{ className: 'dsm-search-meta' \}, t\('search\.slow'\)\)/)
-  // Disabled: the index is re-probed after a cooldown instead of never again.
-  assert.match(code, /Date\.now\(\) - contentSearchOffAt < CONTENT_SEARCH_RETRY_MS/)
-  assert.doesNotMatch(code, /setContentSearchOff\(true\)/)
-})
-
 test('a workspace row reads like the shipped one: folder seat, chevron, path tooltip', () => {
   const applied = applyPlugin()
   const { tree } = renderRegion(applied)
@@ -884,7 +874,9 @@ test('the view-options menu is controlled by its anchor', () => {
   // `Menu` renders nothing until it is told to: an anchor without an opener and
   // a menu without `open` is a button that appears to do nothing.
   assert.equal(menu.props.open, false)
-  assert.deepEqual(plain(menu.props.selectedIds), ['orderManual', 'archivedDefault', 'autoOff'])
+  // The archived three-way filter moved into the command palette; the menu keeps
+  // ordering and the auto-archive policy only.
+  assert.deepEqual(plain(menu.props.selectedIds), ['orderManual', 'groupWorkspace', 'archivedDefault'])
   assert.equal(menu.props.align, 'end')
   assert.equal(menu.props.portal, true)
   menu.props.anchor.props.onClick()
@@ -893,7 +885,7 @@ test('the view-options menu is controlled by its anchor', () => {
   opened.props.onSelect('orderUpdated')
   const picked = headerMenu(region.render().tree)
   assert.equal(picked.props.open, false, 'a selection closes the menu')
-  assert.deepEqual(plain(picked.props.selectedIds), ['orderUpdated', 'archivedDefault', 'autoOff'])
+  assert.deepEqual(plain(picked.props.selectedIds), ['orderUpdated', 'groupWorkspace', 'archivedDefault'])
 })
 
 /** A fake shared settings form: one accepted Config plus one revision-fenced write. */
@@ -1222,10 +1214,10 @@ test('show more steps past the attention requirement', () => {
   assert.equal(grown > opened, true, `showing more must reveal rows (${opened} -> ${grown})`)
 })
 
-test('the priority view groups labelled sessions and edits them in bulk', () => {
+test('the priority filter keeps the tree and composes by level', () => {
   const applied = applyPlugin()
   const data = fixtures()
-  data.workspaces.pinnedSessionIds = ['pinned', 'w1-a']
+  data.workspaces.pinnedSessionIds = []
   const render = () => applied.react.render(applied.registered.Component, {
     wide: true,
     expandSidebar: () => {},
@@ -1234,61 +1226,30 @@ test('the priority view groups labelled sessions and edits them in bulk', () => 
     useSessionStatus: selector => selector(data.statuses),
     useJobs: selector => selector(data.jobs),
     useNotice: selector => selector(undefined),
-    t: (key, params) => (params ? `${key}:${JSON.stringify(params)}` : key),
+    t: key => key,
     ...applied.injected,
   })
-  // `dsm-bulk-action` rows carry a second class, so match on inclusion.
-  const find = (tree, className, extra = () => true) => {
-    let found = null
-    walk(tree, node => {
-      if (String(node.props?.className ?? '').split(' ').includes(className) && extra(node)) found = node
-    })
-    return found
+  const listed = (tree) => {
+    const ids = []
+    walk(tree, node => { if (node.props?.['data-dsm-session']) ids.push(node.props['data-dsm-session']) })
+    return plain(ids)
   }
-  // Two labelled sessions, one of them pinned: the view regroups by level.
   applied.injected.priorityStore.set({ 'w1-a': 'p1', 'w1-b': 'p3' })
-  const toggle = find(render().tree, 'dsm-head-action', node => node.props['aria-pressed'] !== undefined)
-  assert.ok(toggle, 'the header offers the priority view')
-  assert.equal(toggle.props['aria-pressed'], 'false')
-  toggle.props.onClick()
-  let tree = render().tree
-  const headings = []
-  walk(tree, node => { if (node.props?.className === 'dsm-heading-label') headings.push(node.children[0]) })
-  assert.deepEqual(plain(headings), ['priority.p1', 'priority.p3', 'section.unmarked'], '空的等级不占位')
-  const listed = []
-  walk(tree, node => { if (node.props?.['data-dsm-session']) listed.push(node.props['data-dsm-session']) })
-  assert.deepEqual(plain(listed), ['w1-a', 'w1-b'], '未标记那一层默认折叠，所以先只列出已标记的')
-  const boxes = []
-  walk(tree, node => { if (node.props?.className === 'dsm-select-box') boxes.push(node) })
-  assert.equal(boxes.length, 2, '每个列出的行都有勾选框')
-  // The checkbox is the row's first child, so the selection column never moves.
-  const rowOf = (source, id) => {
-    let row = null
-    walk(source, node => { if (node.props?.['data-dsm-session'] === id) row = node })
-    return row
+  const clickLevel = (level) => {
+    let chip = null
+    walk(render().tree, node => {
+      if (node.props?.['data-level'] === level && String(node.props?.className ?? '').includes('dsm-chip')) chip = node
+    })
+    assert.ok(chip, 'the header strip offers ' + level)
+    chip.props.onClick()
   }
-  const firstRow = rowOf(tree, 'w1-a')
-  assert.equal(firstRow.children[0].props?.className, 'dsm-select', '勾选框固定在最前面')
-  assert.deepEqual(plain(boxes.map(box => box.props.checked)), [false, false])
-  boxes[0].props.onChange({ stopPropagation: () => {} })
-  tree = render().tree
-  assert.equal(find(tree, 'dsm-bulk-count').children[0], 'bulk.selected:{"n":1}')
-  // Selecting all labelled rows then relabelling writes the store once.
-  find(tree, 'dsm-bulk-action', node => node.children[0] === 'bulk.marked').props.onClick()
-  tree = render().tree
-  find(tree, 'dsm-bulk-action', node => node.props['data-level'] === 'p4').props.onClick()
-  assert.deepEqual(plain(applied.injected.priorityStore.getSnapshot()), { 'w1-a': 'p4', 'w1-b': 'p4' })
-  // Clearing drops the labels, and leaving the view restores the normal tree.
-  find(render().tree, 'dsm-bulk-clear').props.onClick()
-  assert.deepEqual(plain(applied.injected.priorityStore.getSnapshot()), {})
-  find(render().tree, 'dsm-bulk-done').props.onClick()
-  const normal = render().tree
-  const back = find(normal, 'dsm-head-action', node => node.props['aria-pressed'] !== undefined)
-  assert.equal(back.props['aria-pressed'], 'false', '退出后回到普通视图')
-  assert.equal(find(normal, 'dsm-bulk'), null, '批量条只在优先级视图里出现')
-  assert.ok(find(normal, 'dsm-project-header'), '普通视图的置顶/项目结构回来了')
+  assert.equal(listed(render().tree).includes('w1-b'), true, 'unfiltered lists both')
+  clickLevel('p1')
+  assert.deepEqual(listed(render().tree), ['w1-a'], 'only P1 remains')
+  let heading = null
+  walk(render().tree, node => { if (node.props?.className === 'dsm-project-header') heading = node })
+  assert.ok(heading, 'the project structure stays')
 })
-
 test('a new priority label reaches the rows immediately', () => {
   const applied = applyPlugin()
   const region = renderRegion(applied)
@@ -1404,15 +1365,22 @@ test('the row menu exposes pin, rename, fork, archive, move and copy rows', () =
     .filter(item => item.id && item.type !== 'separator')
     .map(item => item.id))
   assert.deepEqual(actions(rowMenu),
-    ['pin', 'rename', 'fork', 'review', 'archive', 'folder', 'moveUp', 'moveDown', 'copyId', 'copyCwd',
-      'copyWorkspacePath', 'priority-label', 'priority:p1', 'priority:p2', 'priority:p3', 'priority:p4', 'priority:none'])
+    ['pin', 'rename', 'fork', 'archive', 'folder', 'more',
+      'priority-label', 'priority:p1', 'priority:p2', 'priority:p3', 'priority:p4', 'priority:none'])
   assert.deepEqual(plain(rowMenu.props.items.filter(item => item.type === 'separator').map(item => item.id)),
-    ['sep-folder', 'sep-move', 'sep-copy', 'sep-priority'])
+    ['sep-folder', 'sep-more', 'sep-priority'])
+  // Ordering and copying fold into one seat instead of trailing the decisions.
+  const moreItems = rowMenu.props.items.find(item => item.id === 'more')
+  assert.deepEqual(plain(moreItems.submenu.filter(item => item.type !== 'separator').map(item => item.id)),
+    ['moveUp', 'moveDown', 'copyId', 'copyCwd', 'copyWorkspacePath'])
   // Copying the working directory is offered only when the host summary has one.
   const noCwd = menuOfRow(tree, 'w1-b')
   assert.deepEqual(actions(noCwd),
-    ['pin', 'rename', 'fork', 'review', 'archive', 'folder', 'moveUp', 'moveDown', 'copyId',
-      'copyWorkspacePath', 'priority-label', 'priority:p1', 'priority:p2', 'priority:p3', 'priority:p4', 'priority:none'])
+    ['pin', 'rename', 'fork', 'archive', 'folder', 'more',
+      'priority-label', 'priority:p1', 'priority:p2', 'priority:p3', 'priority:p4', 'priority:none'])
+  assert.deepEqual(plain(menuOfRow(tree, 'w1-b').props.items.find(item => item.id === 'more')
+    .submenu.filter(item => item.type !== 'separator').map(item => item.id)),
+  ['moveUp', 'moveDown', 'copyId', 'copyWorkspacePath'])
 })
 
 test('the row menu copies and reveals the workspace path when the host supports it', async () => {
@@ -1427,8 +1395,9 @@ test('the row menu copies and reveals the workspace path when the host supports 
   await new Promise(resolve => setImmediate(resolve))
   const { tree } = renderRegion(applied)
   const menu = menuOfRow(tree, 'w1-a')
-  assert.ok(menu.props.items.some(item => item.id === 'copyWorkspacePath'))
-  assert.ok(menu.props.items.some(item => item.id === 'revealWorkspace'))
+  const more = menu.props.items.find(item => item.id === 'more')
+  assert.ok(more.submenu.some(item => item.id === 'copyWorkspacePath'))
+  assert.ok(more.submenu.some(item => item.id === 'revealWorkspace'))
   menu.props.onSelect('copyWorkspacePath')
   await new Promise(resolve => setImmediate(resolve))
   assert.deepEqual(applied.clipboardWrites, ['/tmp/alpha'])
@@ -1449,26 +1418,6 @@ test('a menu selection routes to the host service', async () => {
   assert.deepEqual(moves(applied.calls), [['insertSessionBefore', 'w1', 'w1-a', 'w1-c']])
 })
 
-test('review-later marks persist in the plugin store and filter the region', () => {
-  const applied = applyPlugin()
-  const region = renderRegion(applied)
-  const menu = menuOfRow(region.tree, 'w1-a')
-  menu.props.onSelect('review')
-  assert.deepEqual(plain(applied.injected.reviewStore.getSnapshot()), { v: 1, ids: ['w1-a'] })
-  const marked = region.render().tree
-  assert.equal(nodesWithClassToken(marked, 'dsm-review').length, 1)
-  let toggle = null
-  walk(marked, node => {
-    if (node.props?.['aria-label']?.startsWith('view.review:')) toggle = node
-  })
-  assert.ok(toggle, 'the review-later view has a header toggle')
-  toggle.props.onClick()
-  const filtered = region.render().tree
-  assert.deepEqual(plain(rowsOf(filtered).map(row => row.props['data-dsm-session'])), ['w1-a'])
-  menuOfRow(filtered, 'w1-a').props.onSelect('unreview')
-  assert.deepEqual(plain(applied.injected.reviewStore.getSnapshot()), { v: 1, ids: [] })
-})
-
 test('the archive filter shows, hides and isolates archived sessions', () => {
   const applied = applyPlugin()
   const data = fixtures()
@@ -1485,18 +1434,21 @@ test('the archive filter shows, hides and isolates archived sessions', () => {
     ...applied.injected,
   })
   const ids = tree => rowsOf(tree).map(row => row.props['data-dsm-session'])
-  const viewMenu = tree => {
-    let found = null
-    walk(tree, node => {
-      if (node.type === 'stub-menu' && node.props.items.some(item => item.id === 'archivedOnly')) found = node
+  // The three-way archive filter now lives in the command palette: the menu
+  // opens it, the item is then clicked by its own data seat.
+  const runMenu = (id) => {
+    let menu = null
+    walk(render().tree, node => {
+      if (node.type === 'stub-menu' && node.props.items?.some(item => item.id === 'orderUpdated')) menu = node
     })
-    return found
+    assert.ok(menu, 'the view-options menu renders')
+    menu.props.onSelect(id)
   }
   // Default hides it, "show" lists it among the rest, "only" isolates it.
   assert.equal(ids(render().tree).includes('w1-c'), false, '默认隐藏归档')
-  viewMenu(render().tree).props.onSelect('archivedShow')
+  runMenu('archivedShow')
   assert.equal(ids(render().tree).includes('w1-c'), true, '显示归档时列出')
-  viewMenu(render().tree).props.onSelect('archivedOnly')
+  runMenu('archivedOnly')
   assert.deepEqual(plain(ids(render().tree)), ['w1-c'], '只看归档时只剩下它')
 })
 
@@ -1554,10 +1506,11 @@ test('pin, unpin, archive and unarchive each reach their own host call', () => {
     walk(row, node => { if (node.type === 'stub-menu') menu = node })
     return menu
   }
-  // The archived row is hidden by the default filter, so reveal it first.
+  // The archived row is hidden by the default filter, so reveal it first: the
+  // view-options menu opens the palette and the palette runs the filter.
   const viewMenu = []
   walk(tree, node => {
-    if (node.type === 'stub-menu' && node.props.items.some(item => item.id === 'archivedShow')) viewMenu.push(node)
+    if (node.type === 'stub-menu' && node.props.items?.some(item => item.id === 'orderUpdated')) viewMenu.push(node)
   })
   viewMenu[0].props.onSelect('archivedShow')
   const shown = applied.react.render(applied.registered.Component, {
@@ -1836,61 +1789,6 @@ test('a session that needs attention is never hidden by the page', () => {
   assert.equal(overflow, null)
 })
 
-test('typing a query searches the host index and renders merged rows', async () => {
-  const applied = applyPlugin()
-  applied.setSearchResult({ items: [{ sessionId: 'w2-a', snippet: '…gamma in the log…' }], hasMore: true })
-  const region = renderRegion(applied)
-  let entry = null
-  walk(region.tree, node => { if (node.props?.['aria-label'] === 'search.placeholder' && node.props.className === 'dsm-head-action') entry = node })
-  assert.ok(entry, 'the header offers a search entry')
-  entry.props.onClick()
-  const opened = region.render()
-  let input = null
-  walk(opened.tree, node => { if (node.props?.className === 'dsm-search-input') input = node })
-  assert.ok(input, 'the query opens a controlled input')
-  input.props.onChange({ target: { value: 'gamma' } })
-  await new Promise(resolve => setImmediate(resolve))
-  const typing = region.render()
-  await new Promise(resolve => setImmediate(resolve))
-  const searched = region.render()
-  const rows = rowsOf(searched.tree)
-  assert.deepEqual(rows.map(row => row.props['data-dsm-session']), ['w2-a'])
-  const metas = []
-  walk(searched.tree, node => { if (node.props?.className === 'dsm-search-meta') metas.push(node.children[0]) })
-  assert.deepEqual(metas, ['search.more'], 'a bounded result set asks for a narrower query')
-  assert.deepEqual(applied.calls.filter(call => call[0] === 'search').map(call => call[1]), ['gamma'])
-  // The row carries the snippet and the workspace label.
-  const labels = []
-  const snippets = []
-  walk(searched.tree, node => {
-    if (node.props?.className === 'dsm-workspace') labels.push(node.children[0])
-    if (node.props?.className === 'dsm-snippet') snippets.push(node.children[0])
-  })
-  assert.deepEqual(labels, ['beta'])
-  assert.deepEqual(snippets, ['…gamma in the log…'])
-  // The list is not rendered while a query is active.
-  assert.equal(searched.tree.children.some(child => child?.props?.className === 'dsm-project-header'), false)
-  assert.ok(typing)
-})
-
-test('a blank query never reaches the host and leaves the list in place', async () => {
-  const applied = applyPlugin()
-  const region = renderRegion(applied)
-  let entry = null
-  walk(region.tree, node => { if (node.props?.['aria-label'] === 'search.placeholder' && node.props.className === 'dsm-head-action') entry = node })
-  entry.props.onClick()
-  await new Promise(resolve => setImmediate(resolve))
-  // The entry seeds a space so the input mounts; a whitespace query is not a search.
-  assert.deepEqual(applied.calls.filter(call => call[0] === 'search'), [])
-  const cleared = region.render()
-  let clear = null
-  walk(cleared.tree, node => {
-    if (node.props?.['aria-label'] === 'search.clear') clear = node
-  })
-  assert.ok(clear, 'a clear affordance exists while the query is open')
-  assert.equal(rowsOf(cleared.tree).length > 0, true)
-})
-
 test('the narrow rail keeps the sidebar expandable and renders no rows', () => {
   const applied = applyPlugin()
   const { tree } = renderRegion(applied, { wide: false })
@@ -2056,15 +1954,25 @@ test('the create dialog adds the folder and files the invoking session', () => {
   assert.equal(moves(applied.calls).length, 0)
 })
 
-test('the workspace header creates the first folder without a session', () => {
+test('the workspace menu creates the first folder without a session', () => {
   const applied = applyPlugin()
   applied.injected.folderStore.set(folderState())
   const region = renderRegion(applied)
-  // Both workspaces expose the header create seat; w1 already has folders, w2 does not.
-  const buttons = nodesWithClassToken(region.tree, 'dsm-workspace-folder')
-  assert.equal(buttons.length, 2)
-  assert.ok(buttons[1].props['aria-label'])
-  buttons[1].props.onClick({ stopPropagation() {} })
+  // Both workspaces expose the menu entry; w1 already has folders, w2 does not.
+  // The entry lives in the menu because a dedicated seat cost name width while
+  // sitting invisible at rest.
+  const menus = (tree) => {
+    const found = []
+    walk(tree, node => {
+      if (node.type !== 'stub-menu') return
+      const items = node.props?.items || []
+      if (!items.some(item => item.id === 'folder' && item.label === 'folders.new')) return
+      found.push(node)
+    })
+    return found
+  }
+  assert.equal(menus(region.tree).length, 2)
+  menus(region.tree)[1].props.onSelect('folder')
 
   let tree = region.render().tree
   const input = nodesWithClass(tree, 'dsm-rename-input')[0]
@@ -2080,8 +1988,8 @@ test('the workspace header creates the first folder without a session', () => {
   assert.equal(snapshot.workspaces.w2.folders.length, 1)
   assert.equal(snapshot.workspaces.w2.folders[0].name, 'Workspace only')
   assert.equal(Object.keys(snapshot.workspaces.w2.assign ?? {}).length, 0)
-  // The tree keeps the header seat after creation; the new section appears beside it.
-  assert.equal(nodesWithClassToken(region.render().tree, 'dsm-workspace-folder').length, 2)
+  // The entry survives creation; the new section appears inside the workspace.
+  assert.equal(menus(region.render().tree).length, 2)
   assert.ok(nodesWithClass(region.render().tree, 'dsm-folder-header').length >= 4)
 })
 

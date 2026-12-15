@@ -61,15 +61,6 @@ const NS = 'dsh-session-manager'
  */
 const SLOT_PRIORITY = -2
 
-/** Pause between the latest keystroke and a host content-search request. */
-const SEARCH_DEBOUNCE_MS = 250
-// A content search still pending after this long is reported as slow (the
-// index may be building on first use); local title matches stay visible and
-// the request keeps running, so its results still land when they arrive.
-const SEARCH_SLOW_MS = 6000
-// A disabled index is re-probed after this long instead of never again, so
-// enabling the session-search bundle takes effect without a reload.
-const CONTENT_SEARCH_RETRY_MS = 60000
 /**
  * The pinned block's reorder scope. The block spans workspaces, so it is not an
  * account; its order comes from the registry's pin set, which is written by
@@ -147,24 +138,6 @@ function priorityStore(require) {
   }
 }
 
-/** Namespaced key for the plugin-owned review-later markers. */
-const REVIEW_KEY = 'dsh-plugin:dsh-session-manager:review-later'
-
-/**
- * The review-later set uses a versioned pure state so an older plugin never
- * overwrites data from a newer schema. Missing storage is a valid empty state.
- * @param {Function} require - the module loader's resolve function.
- * @returns {object} an observable of `{ v: 1, ids: string[] }`.
- */
-function reviewLaterStore(require) {
-  try {
-    const { createSnapshotStore } = require('@deepseek-ai/dsh-client-store')
-    return createSnapshotStore(REVIEW_INIT, { persist: { name: REVIEW_KEY } })
-  } catch {
-    return observable(REVIEW_INIT)
-  }
-}
-
 /** Namespaced key for the plugin-owned virtual folder data. */
 const FOLDER_KEY = 'dsh-plugin:dsh-session-manager:folders'
 /** Names owned by the built-in views, rejected in both UI languages. */
@@ -213,27 +186,6 @@ function takeoverStore(require) {
   }
 }
 
-/** Namespaced key for the plugin-owned auto-archive policy. */
-const AUTO_ARCHIVE_KEY = 'dsh-plugin:dsh-session-manager:auto-archive'
-
-/**
- * The auto-archive policy, persisted through the store seat.
- *
- * Off is the shipped value; a policy is a whole number of idle days. The sweep
- * only ever archives (reversible), never deletes, and never touches pinned,
- * running or current sessions.
- * @param {Function} require - the module loader's resolve function.
- * @returns {object} the policy store.
- */
-function autoArchiveStore(require) {
-  try {
-    const { createSnapshotStore } = require('@deepseek-ai/dsh-client-store')
-    return createSnapshotStore(AUTO_ARCHIVE_INIT, { persist: { name: AUTO_ARCHIVE_KEY } })
-  } catch {
-    return observable(AUTO_ARCHIVE_INIT)
-  }
-}
-
 /** Namespaced key for the one-time "where the switch went" marker. */
 const RESUME_HINT_KEY = 'dsh-plugin:dsh-session-manager:resume-hint'
 
@@ -262,6 +214,30 @@ function resumeHintStore(require) {
  */
 function readResumeHint(raw) {
   return raw?.shown === true
+}
+
+/** Namespaced key for the plugin-owned archived-workspace set. */
+const ARCHIVED_WORKSPACES_KEY = 'dsh-plugin:dsh-session-manager:archived-workspaces'
+
+/**
+ * The archived-workspace set, persisted through the store seat.
+ *
+ * The host exposes no workspace-level archive flag, so this is plugin-only
+ * durable user data: the versioned state in `core.js` names host workspace IDs
+ * and only ever removes groups from this plugin's own projection. Host records,
+ * membership and session archive flags are never written. A host without
+ * `dsh-client-store` still renders; the set is then empty after a restart.
+ *
+ * @param {Function} require - the module loader's resolve function.
+ * @returns {object} the archived-workspace store.
+ */
+function archivedWorkspacesStore(require) {
+  try {
+    const { createSnapshotStore } = require('@deepseek-ai/dsh-client-store')
+    return createSnapshotStore(ARCHIVED_WORKSPACES_INIT, { persist: { name: ARCHIVED_WORKSPACES_KEY } })
+  } catch {
+    return observable(ARCHIVED_WORKSPACES_INIT)
+  }
 }
 
 /** Plugin row id whose Host Config the settings form edits. */
@@ -631,7 +607,6 @@ const zh = {
   'status.unread': '已完成，未读',
   'status.idle': '空闲',
   'mark.pinned': '已置顶',
-  'mark.review': '待回看',
   'time.now': '刚刚',
   'time.minutes': ' 分钟',
   'time.hours': ' 小时',
@@ -644,10 +619,9 @@ const zh = {
   'menu.renameWorkspace': '重命名工作区',
   'menu.workspace': '工作区操作',
   'menu.fork': '分叉会话',
-  'menu.review': '加入待回看',
-  'menu.unreview': '移出待回看',
   'menu.archive': '归档会话',
   'menu.unarchive': '取消归档',
+  'menu.more': '更多操作',
   'menu.moveUp': '上移',
   'menu.moveDown': '下移',
   'menu.copyId': '复制 Session ID',
@@ -663,16 +637,52 @@ const zh = {
   'view.archivedDefault': '隐藏归档',
   'view.archivedShow': '显示归档',
   'view.archivedOnly': '只看归档',
-  'view.autoArchive': '自动归档（可恢复）',
+  'view.workspaceArchive': '工作区归档',
+  'view.workspaceArchiveOpen': '已归档工作区',
+  'palette.title': '命令面板',
+  'palette.open': '命令面板（⌘K）',
+  'palette.placeholder': '搜索会话，或输入命令…',
+  'palette.empty': '没有匹配项',
+  'palette.hint': '↑↓ 选择 · Enter 执行 · Esc 关闭',
+  'palette.newSession': '新建会话',
+  'palette.archivedOnly': '只看归档会话',
+  'palette.archivedHide': '隐藏归档会话',
+  'palette.archivedShow': '显示归档会话',
+  'palette.levelFilter': '只看 {level}',
+  'palette.levelClear': '清除等级过滤',
+  'palette.groupWorkspace': '按工作区分组',
+  'palette.groupPriority': '按优先级分组',
+  'view.group': '分组方式',
+  'view.groupWorkspace': '按工作区',
+  'view.groupPriority': '按优先级',
+  'view.levelFilter': '优先级筛选',
+  'view.levelClear': '清除等级筛选',
+  'palette.sessions': '会话',
+  'palette.commands': '命令',
+  'palette.attention': '需要处理',
+  'palette.archiveCurrent': '归档当前会话',
+  'palette.pinCurrent': '置顶当前会话',
+  'palette.unpinCurrent': '取消置顶当前会话',
+  'palette.copyCurrentId': '复制当前会话 ID',
+  'palette.on': '已开启',
+  'filter.empty': '没有符合当前筛选的会话',
+  'filter.label': '筛选',
+  'filter.clear': '清除筛选',
+  'palette.workspaceArchive': '已归档工作区',
+  'action.archiveWorkspace': '归档工作区',
+  'action.archiveWorkspaceBlocked': '当前会话所在工作区不能归档',
+  'workspaceArchive.empty': '还没有归档的工作区',
+  'workspaceArchive.hint': '归档只从本插件的列表隐藏，会话与文件不受影响',
+  'workspaceArchive.restore': '取消归档',
+  'workspaceArchive.sessions': '{n} 个会话',
   'view.yield': '回到官方会话区',
   'toggle.yield': '暂停接管，回到官方会话区',
   'toggle.resume': '启用会话管理器',
   'toggle.hint': '已切回官方会话区，点左下角的 ▶ 可重新启用会话管理器',
-  'view.autoArchiveOff': '不自动归档',
-  'view.autoArchiveDays': '{n} 天未活动',
-  'view.autoArchiveDaysCount': '{n} 天未活动（将归档 {count} 个）',
-  'notice.autoArchived': '已自动归档 {n} 个会话，可在「只看归档」里恢复',
   'bulk.archive': '归档',
+  'bulk.confirmTitle': '归档所选会话',
+  'bulk.confirmBody': '将归档 {n} 个会话。它们会从默认列表消失，可从「只看归档」恢复。',
+  'bulk.confirmAction': '归档',
   'bulk.selectMode': '批量选择',
   'bulk.selectModeFull': '批量选择（仅当前工作区）',
   'bulk.moveTo': '移到子目录',
@@ -740,9 +750,6 @@ const zh = {
   'empty.workspace': '暂无会话，点右侧 + 新建',
   'view.priority': '优先级视图',
   'view.priorityExit': '退出优先级视图',
-  'view.review': '待回看 {n}',
-  'view.reviewExit': '退出待回看',
-  'review.empty': '还没有标记待回看的会话',
   'bulk.selected': '已选 {n} 个',
   'bulk.marked': '选中已标记',
   'bulk.none': '清空选择',
@@ -849,7 +856,6 @@ const en = {
   'status.unread': 'Finished, unread',
   'status.idle': 'Idle',
   'mark.pinned': 'Pinned',
-  'mark.review': 'Review later',
   'time.now': 'now',
   'time.minutes': 'm',
   'time.hours': 'h',
@@ -862,10 +868,9 @@ const en = {
   'menu.renameWorkspace': 'Rename workspace',
   'menu.workspace': 'Workspace actions',
   'menu.fork': 'Fork session',
-  'menu.review': 'Review later',
-  'menu.unreview': 'Remove from review later',
   'menu.archive': 'Archive session',
   'menu.unarchive': 'Unarchive session',
+  'menu.more': 'More actions',
   'menu.moveUp': 'Move up',
   'menu.moveDown': 'Move down',
   'menu.copyId': 'Copy session ID',
@@ -881,16 +886,52 @@ const en = {
   'view.archivedDefault': 'Hide archived',
   'view.archivedShow': 'Show archived',
   'view.archivedOnly': 'Archived only',
-  'view.autoArchive': 'Auto-archive (reversible)',
+  'view.workspaceArchive': 'Workspace archive',
+  'view.workspaceArchiveOpen': 'Archived workspaces',
+  'palette.title': 'Command palette',
+  'palette.open': 'Command palette (⌘K)',
+  'palette.placeholder': 'Search sessions or type a command…',
+  'palette.empty': 'Nothing matches',
+  'palette.hint': '↑↓ to move · Enter to run · Esc to close',
+  'palette.newSession': 'New session',
+  'palette.archivedOnly': 'Archived sessions only',
+  'palette.archivedHide': 'Hide archived sessions',
+  'palette.archivedShow': 'Show archived sessions',
+  'palette.levelFilter': 'Only {level}',
+  'palette.levelClear': 'Clear level filter',
+  'palette.groupWorkspace': 'Group by workspace',
+  'palette.groupPriority': 'Group by priority',
+  'view.group': 'Group by',
+  'view.groupWorkspace': 'By workspace',
+  'view.groupPriority': 'By priority',
+  'view.levelFilter': 'Filter by priority',
+  'view.levelClear': 'Clear level filter',
+  'palette.sessions': 'Sessions',
+  'palette.commands': 'Commands',
+  'palette.attention': 'Needs attention',
+  'palette.archiveCurrent': 'Archive current session',
+  'palette.pinCurrent': 'Pin current session',
+  'palette.unpinCurrent': 'Unpin current session',
+  'palette.copyCurrentId': 'Copy current session ID',
+  'palette.on': 'On',
+  'filter.empty': 'No session matches the current filters',
+  'filter.label': 'Filters',
+  'filter.clear': 'Clear filters',
+  'palette.workspaceArchive': 'Archived workspaces',
+  'action.archiveWorkspace': 'Archive workspace',
+  'action.archiveWorkspaceBlocked': 'The current session keeps its workspace visible',
+  'workspaceArchive.empty': 'No archived workspace yet',
+  'workspaceArchive.hint': 'Archiving only hides the group in this plugin; sessions and files stay untouched',
+  'workspaceArchive.restore': 'Restore',
+  'workspaceArchive.sessions': '{n} sessions',
   'view.yield': 'Back to the shipped session list',
   'toggle.yield': 'Pause takeover and restore the shipped list',
   'toggle.resume': 'Enable the session manager',
   'toggle.hint': 'Back on the shipped session list. Press ▶ at the bottom left to enable the session manager again.',
-  'view.autoArchiveOff': 'Off',
-  'view.autoArchiveDays': 'After {n} idle days',
-  'view.autoArchiveDaysCount': 'After {n} idle days ({count} would be archived)',
-  'notice.autoArchived': 'Auto-archived {n} sessions — restore them from “Archived only”',
   'bulk.archive': 'Archive',
+  'bulk.confirmTitle': 'Archive selected sessions',
+  'bulk.confirmBody': 'Archiving {n} sessions. They leave the default list and stay recoverable under "archived only".',
+  'bulk.confirmAction': 'Archive',
   'bulk.selectMode': 'Select sessions',
   'bulk.selectModeFull': 'Select sessions (this workspace only)',
   'bulk.moveTo': 'Move to folder',
@@ -958,9 +999,6 @@ const en = {
   'empty.workspace': 'No sessions yet — press + to start one',
   'view.priority': 'Priority view',
   'view.priorityExit': 'Leave priority view',
-  'view.review': 'Review later ({n})',
-  'view.reviewExit': 'Leave review later',
-  'review.empty': 'No sessions marked for review later',
   'bulk.selected': '{n} selected',
   'bulk.marked': 'Select labelled',
   'bulk.none': 'Clear selection',
@@ -1016,6 +1054,14 @@ const css = `
 .dsm-head{display:flex;align-items:center;gap:2px;flex:none;padding:0 8px;height:36px}
 .dsm-head-label{flex:none;max-width:45%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:14px;line-height:20px;font-weight:600;color:var(--dsw-alias-label-primary);padding-inline-start:4px}
 .dsm-head-spacer{flex:1}
+.dsm-filters{display:flex;align-items:center;gap:4px;flex:none;box-sizing:border-box;padding:0 8px 6px;overflow-x:auto;scrollbar-width:none}
+.dsm-filters::-webkit-scrollbar{display:none}
+.dsm-chip{display:inline-flex;align-items:center;gap:4px;flex:none;box-sizing:border-box;height:22px;padding:0 8px;border:1px solid var(--dsw-alias-border-l2);border-radius:11px;background:transparent;color:var(--dsw-alias-label-secondary);font-size:11px;line-height:20px;white-space:nowrap;cursor:pointer}
+.dsm-chip:hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}
+.dsm-chip:focus-visible{outline:2px solid var(--dsw-alias-focus-ring);outline-offset:-1px}
+.dsm-chip[data-active='true']{border-color:transparent;background:var(--dsw-alias-state-business-primary);color:var(--dsw-alias-label-primary-inverted)}
+.dsm-chip-count{font-variant-numeric:tabular-nums;opacity:.85}
+.dsm-chip-clear{padding:0 6px;border-style:dashed}
 .dsm-takeover{display:inline-flex;align-items:center;justify-content:center;box-sizing:border-box;width:28px;height:28px;flex:none;padding:0;border:0;border-radius:var(--dsw-radius-sm);background:transparent;color:var(--dsw-alias-label-secondary);cursor:pointer}
 .dsm-takeover:hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}
 .dsm-takeover:focus-visible{outline:2px solid var(--dsw-alias-focus-ring);outline-offset:-2px}
@@ -1025,8 +1071,6 @@ const css = `
 .dsm-head-action{display:inline-flex;align-items:center;justify-content:center;box-sizing:border-box;width:26px;height:26px;flex:0 0 26px;padding:0;border:0;border-radius:var(--dsw-radius-sm);background:transparent;color:var(--dsw-alias-label-secondary);cursor:pointer}
 .dsm-head-action:hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}
 .dsm-head-action:focus-visible{outline:2px solid var(--dsw-alias-focus-ring);outline-offset:-2px}
-.dsm-search{display:flex;align-items:center;flex:1;min-width:0}
-.dsm-search-input{box-sizing:border-box;width:100%;min-width:0;padding:0;border:0;background:transparent;color:var(--dsw-alias-label-primary);font:inherit;font-size:13px;line-height:18px;outline:none}
 .dsm-body{flex:1;min-height:0;overflow-y:auto;padding:0 8px 8px}
 .dsm-list{display:flex;flex-direction:column;gap:var(--dsm-list-gap,2px)}
 .dsm-folder-body{display:flex;flex-direction:column;gap:var(--dsm-list-gap,2px)}
@@ -1083,19 +1127,13 @@ const css = `
 .dsm-heading-label{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:14px;line-height:20px;font-weight:600;color:var(--dsw-alias-label-secondary)}
 .dsm-heading-count{flex:none;font-size:11px;line-height:16px;color:var(--dsw-alias-label-tertiary);font-variant-numeric:tabular-nums}
 .dsm-workspace-action{margin-right:4px}
-.dsm-workspace-action[data-active='true']{opacity:1;color:var(--dsw-alias-state-business-primary)}
 .dsm-section-row{position:sticky;top:0;z-index:2;display:flex;align-items:center;height:32px;background:var(--dsw-specific-sidebar-fill)}
 /* macOS: the sidebar is window vibrancy and the host makes its own fill
  * transparent there, so a themed opaque fill reads as a foreign slab (its
  * comment says as much). Mirror the host's own treatment — a faint wash of the
  * label ink sitting in the glass — and blur the rows that travel underneath. */
 [data-platform='darwin'] .dsm-heading-row,[data-platform='darwin'] .dsm-project-header,[data-platform='darwin'] .dsm-section-row{background:color-mix(in srgb,var(--dsw-alias-label-primary) 6%,transparent);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px)}
-.dsm-section-row:hover .dsm-workspace-action,.dsm-section-row:focus-within .dsm-workspace-action{opacity:1}
-.dsm-workspace-action{display:inline-flex;align-items:center;justify-content:center;box-sizing:border-box;width:24px;height:20px;flex:0 0 24px;margin-right:4px;padding:0;border:0;border-radius:var(--dsw-radius-sm);background:transparent;color:var(--dsw-alias-label-tertiary);opacity:0;cursor:pointer}
-/* Bulk selection is a primary capability of this region: its seat stays
- * visible at rest instead of appearing only on hover. It has to be declared
- * after the base action rule, which dims every seat in the row to 0. */
-.dsm-workspace-select{opacity:.55}
+.dsm-workspace-action{display:inline-flex;align-items:center;justify-content:center;box-sizing:border-box;width:24px;height:20px;flex:0 0 24px;margin-right:4px;padding:0;border:0;border-radius:var(--dsw-radius-sm);background:transparent;color:var(--dsw-alias-label-tertiary);opacity:1;cursor:pointer}
 .dsm-workspace-action:hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}
 /* The workspace menu is the discoverable route to renaming a workspace, so it
  * keeps a readable resting opacity instead of appearing only on hover. */
@@ -1103,18 +1141,10 @@ const css = `
 /* A workspace with no session yet: the header above owns the create seat, this
  * line is what tells the reader the block is empty rather than broken. */
 .dsm-empty-row{padding:2px 8px 8px 32px;font-size:12px;line-height:18px;color:var(--dsw-alias-label-tertiary)}
-/* The first folder has no strip to host its create button, so the workspace
- * header carries a folder-plus seat. It is only rendered while the workspace
- * has no folders; once one exists, the always-visible strip owns creation. */
-.dsm-workspace-folder{position:relative;opacity:1}
-.dsm-workspace-folder .dsm-folder-plus{position:absolute;right:-1px;bottom:0;pointer-events:none;color:var(--dsw-alias-label-tertiary)}
-.dsm-workspace-folder:hover .dsm-folder-plus{color:var(--dsw-alias-label-primary)}
-/* The create seat keeps its distance from the mode toggle: 4px of the toggle's
- * own margin plus this one. It is stated as a left margin because the base
- * .dsm-workspace-action rule owns margin-right further down the sheet. The seat
- * also stays lit at rest: new session is the row's primary action, and a plus
- * that only exists on hover is one the row's owner never finds. */
-.dsm-workspace-start{margin-left:4px;opacity:1}
+/* Two seats per workspace row, both lit at rest: the menu and the create seat.
+ * Every other workspace action lives in the menu, so no invisible seat can eat
+ * the name width. */
+.dsm-workspace-start{margin-left:4px}
 .dsm-section-header{display:flex;align-items:center;flex:1;min-width:0;height:32px;touch-action:none;padding:0 8px;padding-inline-start:var(--dsm-indent-section,20px);border:0;border-radius:var(--dsw-radius-md);background:transparent;color:var(--dsw-alias-label-primary);font:inherit;text-align:left;cursor:pointer}
 .dsm-section-header:hover{background:var(--dsw-alias-interactive-bg-hover)}
 .dsm-section-label{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:14px;line-height:20px;font-weight:600;margin:0 6px 0 4px}
@@ -1130,7 +1160,6 @@ const css = `
 .dsm-priority[data-level="p2"]{background:color-mix(in srgb,currentColor 45%,transparent)}
 .dsm-priority[data-level="p3"]{background:color-mix(in srgb,currentColor 22%,transparent)}
 .dsm-priority[data-level="p4"]{color:var(--dsw-alias-label-secondary);background:color-mix(in srgb,currentColor 10%,transparent)}
-.dsm-review{flex:none;display:inline-flex;align-items:center;justify-content:center;width:16px;height:20px;margin-left:4px;color:var(--dsw-alias-state-business-primary)}
 /* The priority view is an editing mode: a bulk bar above the list, a checkbox in
  * each row, and the same rows grouped by level. */
 .dsm-head-action[data-active="true"]{color:var(--dsw-alias-state-business-primary)}
@@ -1151,11 +1180,8 @@ const css = `
 /* The priority view's entry point is a letter badge rather than one of the
  * shipped glyphs: a bold P in a hairline frame reads as "priority levels" and
  * turns accent-coloured while the view is open. */
-.dsm-pbadge{display:inline-flex;align-items:center;justify-content:center;box-sizing:border-box;width:16px;height:16px;border:1px solid currentColor;border-radius:var(--dsw-radius-xs);font-size:10px;line-height:1;font-weight:700;letter-spacing:0}
 .dsm-attn-badge{display:inline-flex;align-items:center;justify-content:center;min-width:15px;height:15px;margin-inline-start:2px;padding:0 3px;border-radius:7px;font-size:10px;line-height:15px;font-weight:600;font-variant-numeric:tabular-nums;color:var(--dsw-alias-label-primary-inverted);background:var(--dsw-alias-state-business-primary)}
-.dsm-head-action[data-active="true"] .dsm-pbadge{color:var(--dsw-alias-label-primary-inverted);background:var(--dsw-alias-state-business-primary);border-color:var(--dsw-alias-state-business-primary)}
 .dsm-row:has(.dsm-select-box:checked){background:var(--dsw-alias-interactive-bg-hover)}
-.dsm-levels{display:flex;flex-direction:column}
 .dsm-pin{flex:none;display:inline-flex;align-items:center;justify-content:center;width:16px;height:20px;margin-left:6px;color:var(--dsw-alias-label-caption)}
 .dsm-row[data-flat="true"]{padding-inline-start:var(--dsm-indent-flat,14px)}
 .dsm-row[data-stacked="true"]{height:auto;min-height:48px;padding-top:4px;padding-bottom:4px;contain-intrinsic-size:auto 48px}
@@ -1282,9 +1308,32 @@ const css = `
 .dsm-row:focus-visible,.dsm-action:focus-visible,.dsm-section-header:focus-visible{outline:2px solid var(--dsw-alias-focus-ring);outline-offset:-2px}
 .dsm-overflow{display:block;width:100%;height:28px;padding:0 12px;padding-inline-start:var(--dsm-indent-overflow,52px);border:0;border-radius:var(--dsw-radius-sm);background:transparent;color:var(--dsw-alias-label-tertiary);font:inherit;font-size:12px;line-height:18px;text-align:left;cursor:pointer}
 .dsm-overflow:hover{background:transparent;color:var(--dsw-alias-label-secondary)}
-.dsm-search-meta{padding:10px 12px;font-size:12px;line-height:18px;color:var(--dsw-alias-label-tertiary)}
 .dsm-empty{display:flex;flex-direction:column;gap:8px;padding:16px 12px;text-align:center;font-size:13px;line-height:20px;color:var(--dsw-alias-label-tertiary)}
 .dsm-empty-action{align-self:center;padding:0;border:0;background:none;font:inherit;font-size:13px;line-height:20px;color:var(--dsw-alias-link);cursor:pointer}
+.dsm-archive-row{display:flex;align-items:center;gap:8px;box-sizing:border-box;height:32px;padding:0 8px 0 28px;border-radius:var(--dsw-radius-sm);color:var(--dsw-alias-label-primary)}
+.dsm-archive-row:hover{background:var(--dsw-alias-bg-hover)}
+.dsm-archive-row[data-orphan='true'] .dsm-archive-label{color:var(--dsw-alias-label-tertiary);font-style:italic}
+.dsm-archive-label{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:13px}
+.dsm-archive-count{flex:none;font-size:11px;color:var(--dsw-alias-label-tertiary)}
+.dsm-archive-restore{flex:none;height:22px;padding:0 8px;border:1px solid var(--dsw-alias-border-l1);border-radius:var(--dsw-radius-xs);background:transparent;color:var(--dsw-alias-label-secondary);font-size:11px;line-height:20px;cursor:pointer}
+.dsm-archive-restore:hover{color:var(--dsw-alias-label-primary);border-color:var(--dsw-alias-border-l3)}
+.dsm-archive-hint{margin-top:4px;font-size:11px;line-height:16px;color:var(--dsw-alias-label-quaternary)}
+.dsm-palette{display:flex;flex-direction:column;gap:6px}
+.dsm-palette-input{height:34px;padding:0 10px;border:1px solid var(--dsw-alias-border-l1);border-radius:var(--dsw-radius-sm);background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-primary);font-size:13px}
+.dsm-palette-input:focus{outline:none;border-color:var(--dsw-alias-focus-ring)}
+.dsm-palette-list{display:flex;flex-direction:column;gap:2px;max-height:360px;overflow:auto;overscroll-behavior:contain}
+.dsm-palette-item{display:flex;align-items:center;gap:8px;flex:none;box-sizing:border-box;min-height:30px;padding:0 8px;border:0;border-radius:var(--dsw-radius-xs);background:transparent;color:var(--dsw-alias-label-primary);font-size:13px;line-height:18px;text-align:left;cursor:pointer}
+.dsm-palette-item[data-active='true']{background:var(--dsw-alias-bg-hover);box-shadow:inset 2px 0 0 var(--dsw-alias-state-business-primary)}
+.dsm-palette-section{flex:none;margin:6px 0 2px;padding:0 8px;font-size:10px;line-height:14px;letter-spacing:.04em;color:var(--dsw-alias-label-quaternary)}
+.dsm-palette-label{flex:1;min-width:6ch;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.dsm-palette-hint{max-width:46%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.dsm-palette-hint{flex:none;margin-left:auto;font-size:11px;color:var(--dsw-alias-label-tertiary)}
+.dsm-palette-meta{font-size:11px;line-height:16px;color:var(--dsw-alias-label-quaternary)}
+.dsm-confirm-body{margin:0 0 12px;font-size:13px;line-height:20px;color:var(--dsw-alias-label-secondary)}
+.dsm-confirm-actions{display:flex;justify-content:flex-end;gap:8px}
+.dsm-confirm-cancel,.dsm-confirm-danger{height:28px;padding:0 12px;border-radius:var(--dsw-radius-sm);font-size:12px;cursor:pointer}
+.dsm-confirm-cancel{border:1px solid var(--dsw-alias-border-l1);background:transparent;color:var(--dsw-alias-label-secondary)}
+.dsm-confirm-danger{border:1px solid transparent;background:var(--dsw-alias-state-warn-primary);color:var(--dsw-alias-label-primary-inverted)}
 .dsm-notice{margin:8px;padding:8px;border:1px solid var(--dsw-alias-border-l1);border-radius:var(--dsw-radius-md);font-size:12px;line-height:18px;color:var(--dsw-alias-label-secondary)}
 .dsm-notice[data-tone='warn']{border-color:var(--dsw-alias-state-warn-primary);color:var(--dsw-alias-label-primary)}
 .dsm-notice[data-tone='success']{border-color:var(--dsw-alias-state-business-primary);color:var(--dsw-alias-label-primary)}
@@ -1562,7 +1611,7 @@ function titleParts(title, ranges) {
  * @returns {object} the row.
  */
 function SessionRow({
-  sessionId, summary, status, accountId, accountOrder, currentId, archived, pinned, reviewLater = false,
+  sessionId, summary, status, accountId, accountOrder, currentId, archived, pinned,
   t, dragging = false, dropHalf = null, onDragStart, onDragOverRow, onDragEnd, onOpen, onSelectAction, onMove,
   workspaceLabel, workspaceHint, workspacePath, canReveal = false, snippet, titleMatch,
   canReorder = false, priority, flat = false,
@@ -1582,7 +1631,6 @@ function SessionRow({
       { id: pinned ? 'unpin' : 'pin', label: pinned ? t('menu.unpin') : t('menu.pin') },
       { id: 'rename', label: t('menu.rename') },
       { id: 'fork', label: t('menu.fork') },
-      { id: reviewLater ? 'unreview' : 'review', label: reviewLater ? t('menu.unreview') : t('menu.review') },
       { id: archived ? 'unarchive' : 'archive', label: archived ? t('menu.unarchive') : t('menu.archive') },
     ]
     if (folderOptions !== undefined) {
@@ -1616,16 +1664,22 @@ function SessionRow({
         { id: 'folder', label: t('folders.moveTo'), submenu },
       )
     }
-    items.push(
-      { type: 'separator', id: 'sep-move' },
+    // Ordering and copying are reference actions, not decisions: they fold into
+    // one seat so the menu leads with the choices a user makes per row. The ids
+    // are unchanged, so the dispatcher and every existing shortcut still match.
+    const more = [
       { id: 'moveUp', label: t('menu.moveUp') },
       { id: 'moveDown', label: t('menu.moveDown') },
       { type: 'separator', id: 'sep-copy' },
       { id: 'copyId', label: t('menu.copyId') },
+    ]
+    if (summary?.cwd) more.push({ id: 'copyCwd', label: t('menu.copyCwd') })
+    if (workspacePath) more.push({ id: 'copyWorkspacePath', label: t('menu.copyWorkspacePath') })
+    if (workspacePath && canReveal) more.push({ id: 'revealWorkspace', label: revealLabel })
+    items.push(
+      { type: 'separator', id: 'sep-more' },
+      { id: 'more', label: t('menu.more'), submenu: more },
     )
-    if (summary?.cwd) items.push({ id: 'copyCwd', label: t('menu.copyCwd') })
-    if (workspacePath) items.push({ id: 'copyWorkspacePath', label: t('menu.copyWorkspacePath') })
-    if (workspacePath && canReveal) items.push({ id: 'revealWorkspace', label: revealLabel })
     items.push({ type: 'separator', id: 'sep-priority' })
     items.push({ type: 'label', id: 'priority-label', text: t('menu.priority') })
     for (const level of PRIORITY) {
@@ -1633,7 +1687,7 @@ function SessionRow({
     }
     items.push({ id: 'priority:none', label: t('priority.none') })
     return items
-  }, [archived, canReveal, folderOptions, pinned, revealLabel, reviewLater, summary?.cwd, t, workspacePath])
+  }, [archived, canReveal, folderOptions, pinned, revealLabel, summary?.cwd, t, workspacePath])
 
   const title = String(summary?.displayTitle || summary?.title || sessionId)
   const drop = dropHalf
@@ -1659,10 +1713,6 @@ function SessionRow({
   const pinnedNode = pinned && !archived && !pinnedSection
     ? h('span', { className: 'dsm-pin', role: 'img', 'aria-label': t('mark.pinned'), title: t('mark.pinned') },
       h(IconPinFillRegular, { size: 14 }))
-    : null
-  const reviewNode = reviewLater
-    ? h('span', { className: 'dsm-review', role: 'img', 'aria-label': t('mark.review'), title: t('mark.review') },
-      h(IconCheckCircleOutlineRegular, { size: 14 }))
     : null
   const priorityNode = priority === undefined || groupedByPriority ? null : h('span', {
     className: 'dsm-priority',
@@ -1829,9 +1879,9 @@ function SessionRow({
   // every row would only cost the title its width.
   ...(stacked
     ? [h('span', { className: 'dsm-stack' },
-      h('span', { className: 'dsm-stack-main' }, titleNode, reviewNode, pinnedNode, priorityNode, subsNode),
+      h('span', { className: 'dsm-stack-main' }, titleNode, pinnedNode, priorityNode, subsNode),
       hasSub ? h('span', { className: 'dsm-stack-sub' }, snippetNode, workspaceNode) : null)]
-    : [titleNode, workspaceNode, snippetNode, reviewNode, pinnedNode, priorityNode, subsNode]),
+    : [titleNode, workspaceNode, snippetNode, pinnedNode, priorityNode, subsNode]),
   h(TimeCell, { status, updatedAt: summary?.updatedAt, t }),
   h(Menu, {
     open: menuOpen,
@@ -1881,7 +1931,7 @@ const NO_SUBAGENTS = Object.freeze([])
 function Section(props) {
   const {
     sectionKey, label, path, count, expanded, onToggle, sessions, renderRow, menu, emptyLabel,
-    onStart, onNewFolder, newFolderLabel, onSelectMode, selectLabel, selectActive = false,
+    onStart,
     drop, dragging,
     onDragStart, onDragOver, onDragEnd,
     pageLimit, pageRequired, pageExpanded, onShowMore, onCollapsePage, expandLabel, collapseLabel,
@@ -1942,29 +1992,10 @@ function Section(props) {
   },
   h('div', { className: heading ? 'dsm-heading-row' : 'dsm-section-row' }, header,
     menu ?? null,
-    onNewFolder === undefined ? null : h('button', {
-      type: 'button',
-      className: 'dsm-workspace-action dsm-workspace-folder',
-      title: newFolderLabel,
-      'aria-label': newFolderLabel,
-      onClick: (event) => { event.stopPropagation(); onNewFolder(sectionKey) },
-    }, h(IconFolderCloseRegular, { size: 14 }), h(IconPlusOutlineRegular, { size: 8, className: 'dsm-folder-plus' })),
-    // The mode toggle sits inboard of the create seats. The host's own workspace
-    // row ends with "new session", so a mode switch parked in that last seat is
-    // read — and hit — as the create button.
-    onSelectMode === undefined ? null : h('button', {
-      type: 'button',
-      className: 'dsm-workspace-action dsm-workspace-select',
-      title: selectLabel,
-      'aria-label': selectLabel,
-      'aria-pressed': String(selectActive),
-      'data-active': selectActive ? 'true' : undefined,
-      // The same seat turns the mode off: a mode whose only exit is a bar that
-      // scrolls with the list is a trap.
-      onClick: (event) => { event.stopPropagation(); onSelectMode(sectionKey) },
-    }, selectActive
-      ? h(IconCloseFillRegular, { size: 12 })
-      : h(IconCheckCircleOutlineRegular, { size: 14 })),
+    // Two seats only: the workspace menu carries every action that is not
+    // "create a session", and the create seat stays rightmost. Reserved seats
+    // are what squeezed workspace names into ellipsis — each one costs 28px of
+    // a ~230px sidebar even when its button is at rest.
     onStart === undefined ? null : h('button', {
       type: 'button',
       className: 'dsm-workspace-action dsm-workspace-start',
@@ -2056,8 +2087,30 @@ function FolderSection(props) {
  * @param {object} props - rename/create handlers and copy.
  * @returns {object} the controlled menu.
  */
-function WorkspaceMenu({ onRename, onNew, renameLabel, newLabel, t }) {
+function WorkspaceMenu({
+  onRename, onNew, renameLabel, newLabel, t,
+  folderLabel, onNewFolder,
+  selectLabel, selectActive = false, onSelectMode,
+  archiveLabel, archiveBlockedLabel, archiveBlocked = false, onArchive,
+}) {
   const [open, setOpen] = useState(false)
+  // The workspace menu is the single home for workspace-level actions: the row
+  // itself keeps only the menu seat and the create seat. Archiving is a
+  // projection switch owned by this plugin, never a host write; the workspace
+  // holding the open session keeps the entry disabled instead of disappearing.
+  const items = [
+    { id: 'rename', label: renameLabel },
+    { id: 'new', label: newLabel },
+  ]
+  if (onNewFolder !== undefined) items.push({ id: 'folder', label: folderLabel })
+  if (onSelectMode !== undefined) items.push({ id: 'select', label: selectLabel })
+  if (onArchive !== undefined) {
+    items.push({
+      id: 'archive',
+      label: archiveBlocked === true ? archiveBlockedLabel : archiveLabel,
+      disabled: archiveBlocked === true,
+    })
+  }
   return h(Menu, {
     open,
     anchor: h('button', {
@@ -2068,14 +2121,17 @@ function WorkspaceMenu({ onRename, onNew, renameLabel, newLabel, t }) {
       'aria-haspopup': 'menu',
       onClick: (event) => { event.stopPropagation(); setOpen(value => !value) },
     }, h(IconEllipsisOutlineRegular, { size: 14 })),
-    items: [
-      { id: 'rename', label: renameLabel },
-      { id: 'new', label: newLabel },
-    ],
+    items,
+    // A menu that turns selection mode on has to show that it is on; the
+    // shipped menu marks it through `selectedIds`, not a per-item flag.
+    selectedIds: selectActive === true ? ['select'] : [],
     onSelect: (id) => {
       setOpen(false)
       if (id === 'rename') onRename()
       else if (id === 'new') onNew()
+      else if (id === 'folder' && onNewFolder !== undefined) onNewFolder()
+      else if (id === 'select' && onSelectMode !== undefined) onSelectMode()
+      else if (id === 'archive' && onArchive !== undefined && archiveBlocked !== true) onArchive()
     },
     onClose: () => setOpen(false),
     align: 'end',
@@ -2732,9 +2788,10 @@ function SessionManagerRegion(props) {
     wide, expandSidebar, useSessions, useWorkspaces, useSessionStatus, useJobs, t,
     open, startSession, pinSession, unpinSession, archiveSession, unarchiveSession,
     renameSession, renameWorkspace, forkSession, insertSessionBefore, insertWorkspaceBefore, copyText,
-    pickDirectory, createWorkspace, searchSessions, searchResultLimit, useNotice, clearNotice,
-    setPriority, setPriorities, priorityStore, folderStore, folderActions, watchRows, reviewStore, setReviewLater,
-    autoArchiveStore, setAutoArchive, archiveMany, setTakeover, reportNotice, pinSessionAsync, unpinSessionAsync,
+    pickDirectory, createWorkspace, searchSessions, useNotice, clearNotice,
+    setPriority, setPriorities, priorityStore, folderStore, folderActions, watchRows,
+    archiveMany, setTakeover, reportNotice, pinSessionAsync, unpinSessionAsync,
+    workspaceArchiveStore, setWorkspaceArchived,
     appearanceSource, nativeOpenSource, revealWorkspacePath,
   } = props
 
@@ -2748,11 +2805,12 @@ function SessionManagerRegion(props) {
   // Priority labels are the plugin's own state; the region subscribes to the
   // store React itself rather than asking the Host to synthesize another hook.
   const priorities = useSyncExternalStore(priorityStore.subscribe, priorityStore.getSnapshot)
-  const reviewSnapshot = useSyncExternalStore(reviewStore.subscribe, reviewStore.getSnapshot)
-  const reviewRead = useMemo(() => readReviewState(reviewSnapshot), [reviewSnapshot])
-  const reviewIds = useMemo(() => new Set(reviewRead.state.ids), [reviewRead])
-  const autoArchiveSnapshot = useSyncExternalStore(autoArchiveStore.subscribe, autoArchiveStore.getSnapshot)
-  const autoArchiveRead = useMemo(() => readAutoArchive(autoArchiveSnapshot), [autoArchiveSnapshot])
+  // Workspace archiving is plugin-owned projection state: the host has no
+  // workspace-level archive flag, so this store only decides which groups this
+  // list draws. A newer schema is read-only, exactly like the other stores.
+  const workspaceArchiveSnapshot = useSyncExternalStore(workspaceArchiveStore.subscribe, workspaceArchiveStore.getSnapshot)
+  const workspaceArchiveRead = useMemo(() => readArchivedWorkspaces(workspaceArchiveSnapshot), [workspaceArchiveSnapshot])
+  const archivedWorkspaceIds = useMemo(() => new Set(workspaceArchiveRead.state.workspaceIds), [workspaceArchiveRead])
   // Layout preferences are part of this plugin's Host Config, not a second
   // store: the settings page writes the accepted document and this subscription
   // paints it. A Host that never serves Config still renders the shipped values.
@@ -2781,21 +2839,26 @@ function SessionManagerRegion(props) {
   // sections: the pinned block holds what is in flight, the project block holds
   // everything else.
   const [projectsCollapsed, setProjectsCollapsed] = useState(false)
-  // The priority view lists marked sessions by level for bulk edits; the normal
-  // pinned/project tree returns as soon as it is switched off.
-  const [priorityView, setPriorityView] = useState(false)
+  // The priority filter is a set of levels: empty means “no filter”. It projects
+  // over the same tree, so the workspace and folder structure — and every drag
+  // gesture — stays available instead of being replaced by a level list.
+  const [priorityFilter, setPriorityFilter] = useState(() => new Set())
   // The attention view is a flat “what is waiting on me” list: waiting for
   // input or finished-but-unread, most recently active first.
   const [attentionOnly, setAttentionOnly] = useState(false)
-  // Review-later is a durable plugin-owned queue, separate from transient
-  // runtime attention and the priority labels.
-  const [reviewView, setReviewView] = useState(false)
+  // The workspace-archive view is the restore surface: it lists what the plugin
+  // currently hides, so archiving never becomes a one-way door.
+  const [workspaceArchiveView, setWorkspaceArchiveView] = useState(false)
+  // One entry point for the actions a takeover list would otherwise redraw one
+  // by one: search, archive, and the view switches. ⌘K / Ctrl+K opens it.
+  const [paletteOpen, setPaletteOpen] = useState(false)
   // Bulk selection is scoped to one workspace: a transfer target is a folder
   // of that workspace, so selecting across workspaces could not name one.
   const [bulk, setBulk] = useState(null)
   const [bulkMenuOpen, setBulkMenuOpen] = useState(false)
-  const [selected, setSelected] = useState(() => new Set())
-  const [levelCollapsed, setLevelCollapsed] = useState(() => ({}))
+  // Archiving a selection is a clear-out action with no inline undo, so it asks
+  // first: the modal is the one place that can say how many rows will leave.
+  const [bulkConfirm, setBulkConfirm] = useState(null)
   const [collapsed, setCollapsed] = useState({})
   const [folderCollapsed, setFolderCollapsed] = useState({})
   // The folder currently under a dragged row, painted as a drop target.
@@ -2808,9 +2871,6 @@ function SessionManagerRegion(props) {
   const [dropTarget, setDropTarget] = useState(null)
   const [groupDrag, setGroupDrag] = useState(null)
   const [groupDrop, setGroupDrop] = useState(null)
-  const [searchOpen, setSearchOpen] = useState(false)
-  const [query, setQuery] = useState('')
-  const [search, setSearch] = useState({ phase: 'idle', items: [], hasMore: false })
   const [pages, setPages] = useState({})
   const [rename, setRename] = useState(null)
 
@@ -2858,6 +2918,31 @@ function SessionManagerRegion(props) {
     [workspaces, collapsed],
   )
 
+  // A session that needs attention must never be hidden behind a page, and the
+  // quick filters read these two sets — so both are derived from the roster,
+  // never from the filtered tree they help produce.
+  const attention = useMemo(() => {
+    const busy = new Set()
+    for (const id of list?.ids || []) {
+      if (statusOfId(id).dot !== DOT.IDLE) busy.add(id)
+    }
+    return busy
+  }, [list, rollup, statuses])
+
+  // “Needs you” is the two states a person has to act on. Running work has a
+  // dot of its own but is not a request for the operator, so it stays out.
+  const needsAttention = useMemo(() => {
+    const ids = []
+    for (const id of list?.ids || []) {
+      const row = list?.byId?.[id]
+      if (!row || row.blank === true || row.origin === SUBAGENT_ORIGIN) continue
+      const dot = statusOfId(id).dot
+      if (dot === DOT.PENDING || dot === DOT.UNREAD) ids.push(id)
+    }
+    return orderByRecency([...new Set(ids)], list.byId)
+  }, [list, rollup, statuses])
+  const needsAttentionSet = useMemo(() => new Set(needsAttention), [needsAttention])
+
   const tree = useMemo(() => computeGroups({
     list,
     workspaces,
@@ -2867,10 +2952,75 @@ function SessionManagerRegion(props) {
     archivedSessionIds: workspaceState?.archivedSessionIds || [],
     currentId,
     expandedKeys,
+    archivedWorkspaceIds,
     labels: { ungrouped: t('section.ungrouped') },
-  }), [list, workspaces, orderBy, archivedFilter, workspaceState, currentId, expandedKeys, t])
+  }), [list, workspaces, orderBy, archivedFilter, workspaceState, currentId, expandedKeys, archivedWorkspaceIds, t])
+
+  // Every quick filter projects over the same tree instead of replacing it: the
+  // workspace and folder structure stays, only rows that fail a filter (and any
+  // group they empty out) drop away. The filters compose as an intersection.
+  const filteredTree = useMemo(() => {
+    if (!attentionOnly && priorityFilter.size === 0) return tree
+    const keep = (id) => {
+      if (attentionOnly && !needsAttentionSet.has(id)) return false
+      if (priorityFilter.size > 0) {
+        const level = priorityLevel(priorities?.[id])
+        if (level === undefined || !priorityFilter.has(level)) return false
+      }
+      return true
+    }
+    return {
+      ...tree,
+      pinned: tree.pinned.filter(keep),
+      groups: tree.groups
+        .map(group => ({ ...group, sessions: group.sessions.filter(keep) }))
+        .filter(group => group.sessions.length > 0),
+    }
+  }, [tree, attentionOnly, needsAttentionSet, priorityFilter, priorities])
+
+  // Grouping is a presentation choice over the filtered tree, never a second
+  // list: “by priority” regroups the same rows into P1 → P4 (+ unlabelled), so
+  // the level filter and the attention filter keep working on top of it.
+  const [groupBy, setGroupBy] = useState('workspace')
+  const displayTree = useMemo(() => {
+    if (groupBy !== 'priority') return filteredTree
+    const buckets = PRIORITY.map(level => ({ key: `level:${level}`, level, label: t(`priority.${level}`), sessions: [] }))
+    const unlabelled = []
+    for (const id of [...filteredTree.pinned, ...filteredTree.groups.flatMap(group => group.sessions)]) {
+      const level = priorityLevel(priorities?.[id])
+      const bucket = level === undefined ? undefined : buckets.find(candidate => candidate.level === level)
+      if (bucket) bucket.sessions.push(id)
+      else unlabelled.push(id)
+    }
+    const groups = buckets.filter(bucket => bucket.sessions.length > 0).map(bucket => ({
+      key: bucket.key,
+      label: bucket.label,
+      cwd: undefined,
+      sessions: bucket.sessions,
+    }))
+    if (unlabelled.length > 0) groups.push({ key: 'level:none', label: t('section.unmarked'), cwd: undefined, sessions: unlabelled })
+    // Pinned rows are part of the level buckets above: a second pinned block
+    // would list the same row twice under a different heading.
+    return { ...filteredTree, pinned: [], groups }
+  }, [filteredTree, groupBy, priorities, t])
 
   const workspaceOf = useMemo(() => workspaceOfSession(workspaces), [workspaces])
+  // The workspace holding the open session keeps its archive seat disabled: the
+  // row being read must not disappear underneath the user.
+  const currentWorkspaceId = useMemo(
+    () => (currentId === undefined ? undefined : workspaceOf.get(currentId)),
+    [currentId, workspaceOf],
+  )
+  // The archive list is the restore surface. A workspace deleted on the host
+  // keeps its id here, so orphans are listed too and remain removable — editing
+  // plugin storage by hand is not a recovery path.
+  const archivedWorkspaces = useMemo(() => {
+    const known = new Set(workspaces.map(workspace => workspace.workspaceId))
+    return {
+      items: workspaces.filter(workspace => archivedWorkspaceIds.has(workspace.workspaceId)),
+      orphans: [...archivedWorkspaceIds].filter(id => !known.has(id)),
+    }
+  }, [workspaces, archivedWorkspaceIds])
   const workspaceMembers = useMemo(
     () => new Map(workspaces.map(workspace => [workspace.workspaceId, workspace.sessionIds || []])),
     [workspaces],
@@ -2884,16 +3034,16 @@ function SessionManagerRegion(props) {
   const folderViews = useMemo(
     () => folderReadonly
       ? {}
-      : buildFolderViews({ groups: tree.groups, state: folderRead.state }),
-    [folderReadonly, tree, folderRead.state],
+      : buildFolderViews({ groups: displayTree.groups, state: folderRead.state }),
+    [folderReadonly, displayTree, folderRead.state],
   )
 
   // Membership never changes here, only order, so a plain reordering is enough.
   const pinnedOrder = useMemo(() => {
-    if (pinPlan === null) return tree.pinned
-    const known = new Set(tree.pinned)
-    return [...pinPlan.filter(id => known.has(id)), ...tree.pinned.filter(id => !pinPlan.includes(id))]
-  }, [pinPlan, tree.pinned])
+    if (pinPlan === null) return displayTree.pinned
+    const known = new Set(displayTree.pinned)
+    return [...pinPlan.filter(id => known.has(id)), ...displayTree.pinned.filter(id => !pinPlan.includes(id))]
+  }, [pinPlan, displayTree.pinned])
 
   const archivedSet = useMemo(() => new Set(workspaceState?.archivedSessionIds || []), [workspaceState])
   const pinnedSet = useMemo(() => new Set(workspaceState?.pinnedSessionIds || []), [workspaceState])
@@ -2966,164 +3116,8 @@ function SessionManagerRegion(props) {
     await createWorkspace({ path })
   }, [createWorkspace, pickDirectory])
 
-  // Content search is a deployment capability, not a per-keystroke gamble: the
-  // base bundle mounts the index with `openAt: 'never'`, where every call
-  // rejects. Once that rejection is seen the region stops asking and keeps
-  // matching titles and workspace names locally, so no error paints over them.
-  const [contentSearchOffAt, setContentSearchOffAt] = useState(0)
-
-  // One superseded request per keystroke: the previous controller is aborted
-  // before the next timer fires, and a blank query never reaches the host.
-  useEffect(() => {
-    const clean = sanitizeQuery(query)
-    if (clean.trim() === '') {
-      setSearch({ phase: 'idle', items: [], hasMore: false })
-      return undefined
-    }
-    if (contentSearchOffAt > 0 && Date.now() - contentSearchOffAt < CONTENT_SEARCH_RETRY_MS) {
-      setSearch({ phase: 'local', items: [], hasMore: false })
-      return undefined
-    }
-    const controller = new AbortController()
-    let slowTimer = 0
-    const timer = window.setTimeout(() => {
-      setSearch(current => ({ ...current, phase: 'loading' }))
-      slowTimer = window.setTimeout(() => {
-        if (!controller.signal.aborted) setSearch(current => (current.phase === 'loading' ? { ...current, phase: 'slow' } : current))
-      }, SEARCH_SLOW_MS)
-      Promise.resolve(searchSessions(clean, controller.signal))
-        .then(result => {
-          if (controller.signal.aborted) return
-          setContentSearchOffAt(0)
-          setSearch({ phase: 'ready', items: result?.items ?? [], hasMore: result?.hasMore === true })
-        })
-        .catch(error => {
-          if (controller.signal.aborted) return
-          if (contentSearchDisabled(error)) {
-            setContentSearchOffAt(Date.now())
-            setSearch({ phase: 'local', items: [], hasMore: false })
-            return
-          }
-          setSearch({ phase: 'error', items: [], hasMore: false, message: String(error?.message ?? error) })
-        })
-        .finally(() => { window.clearTimeout(slowTimer) })
-    }, SEARCH_DEBOUNCE_MS)
-    return () => { window.clearTimeout(timer); window.clearTimeout(slowTimer); controller.abort() }
-  }, [contentSearchOffAt, query, searchSessions])
-
-  // The box being open and a query being active are different states: open with
-  // an empty box still shows the list, and only a non-blank query searches.
-  const searching = query.trim() !== ''
-  const results = useMemo(() => (searching ? buildSearchNodes({
-    list,
-    workspaces,
-    query,
-    items: search.items,
-    hasMore: search.hasMore,
-    limit: searchResultLimit,
-    archivedSessionIds: workspaceState?.archivedSessionIds || [],
-    archivedFilter,
-    currentId,
-  }) : { nodes: [], hasMore: false, total: 0 }), [searching, list, workspaces, query, search.items, search.hasMore, searchResultLimit, workspaceState, archivedFilter, currentId])
-
-  // A session that needs attention must never be hidden behind a page.
-  const attention = useMemo(() => {
-    const busy = new Set()
-    for (const group of tree.groups) {
-      for (const id of group.sessions) {
-        if (statusOfId(id).dot !== DOT.IDLE) busy.add(id)
-      }
-    }
-    for (const id of tree.pinned) {
-      if (statusOfId(id).dot !== DOT.IDLE) busy.add(id)
-    }
-    return busy
-  }, [tree, rollup, statuses])
-
-  // “Needs you” is the two states a person has to act on. Running work has a
-  // dot of its own but is not a request for the operator, so it stays out.
-  const needsAttention = useMemo(() => {
-    const ids = []
-    for (const id of [...tree.pinned, ...tree.groups.flatMap(group => group.sessions)]) {
-      const dot = statusOfId(id).dot
-      if (dot === DOT.PENDING || dot === DOT.UNREAD) ids.push(id)
-    }
-    return orderByRecency([...new Set(ids)], list.byId)
-  }, [tree, rollup, statuses, list.byId])
-
   const workspaceLabelBySession = useMemo(() => workspaceLabels(workspaces), [workspaces])
   const workspacePathBySession = useMemo(() => workspacePaths(workspaces), [workspaces])
-
-  // Running work is never a sweep candidate; every other dot is fair game once
-  // the idle window has passed.
-  const runningSessions = useMemo(() => {
-    const running = new Set()
-    for (const id of list?.ids || []) {
-      if (statusOfId(id).dot === DOT.RUNNING) running.add(id)
-    }
-    return running
-  }, [list, rollup, statuses])
-
-  const autoLabel = (days) => {
-    const count = autoArchiveCounts[days] ?? 0
-    return count > 0
-      ? t('view.autoArchiveDaysCount', { n: days, count })
-      : t('view.autoArchiveDays', { n: days })
-  }
-  // The menu says what a policy would do before it does it: an auto-archive
-  // that quietly removes rows is the one destructive-feeling action here.
-  const autoArchiveCounts = useMemo(() => {
-    const counts = {}
-    for (const days of [7, 30, 90]) {
-      counts[days] = autoArchiveCandidates({
-        list,
-        archivedSessionIds: workspaceState?.archivedSessionIds || [],
-        pinnedSessionIds: workspaceState?.pinnedSessionIds || [],
-        currentId,
-        busy: runningSessions,
-        days,
-        now: Date.now(),
-      }).length
-    }
-    return counts
-  }, [list, workspaceState, currentId, runningSessions])
-
-  // The sweep reads live state through a ref: a policy change must not fire once
-  // per list update, and a sweep must never act on a stale snapshot.
-  // The injected actions object is rebuilt by the registration whenever it
-  // re-renders, so the sweep keeps the latest one in a ref: only a policy
-  // change should arm or disarm the timer.
-  const archiveManyRef = useRef(archiveMany)
-  archiveManyRef.current = archiveMany
-  const sweepState = useRef({})
-  sweepState.current = {
-    list,
-    archivedSessionIds: workspaceState?.archivedSessionIds || [],
-    pinnedSessionIds: workspaceState?.pinnedSessionIds || [],
-    currentId,
-    busy: runningSessions,
-  }
-  useEffect(() => {
-    if (autoArchiveRead.days === null) return undefined
-    let cancelled = false
-    const tick = () => {
-      const current = sweepState.current
-      const ids = autoArchiveCandidates({ ...current, days: autoArchiveRead.days, now: Date.now() })
-      if (ids.length === 0) return
-      Promise.resolve(archiveManyRef.current(ids)).then((result) => {
-        if (cancelled || !result) return
-        if (result.archived > 0) {
-          reportNotice?.(t('notice.autoArchived', { n: result.archived }))
-        }
-        if (result.failed > 0) {
-          reportFailure(new Error(t('notice.archiveBulkFailed', { n: result.failed })))
-        }
-      }).catch(reportFailure)
-    }
-    tick()
-    const timer = window.setInterval(tick, 15 * 60 * 1000)
-    return () => { cancelled = true; window.clearInterval(timer) }
-  }, [autoArchiveRead.days])
 
   // Per-folder paging. The same derivation the workspace block uses, keyed by
   // the folder section key so a folder's page never collides with a workspace's.
@@ -3248,16 +3242,13 @@ function SessionManagerRegion(props) {
     if (action === 'pin') { void pinSession(sessionId); return }
     if (action === 'unpin') { void unpinSession(sessionId); return }
     if (action === 'fork') { void forkSession(sessionId); return }
-    if (action === 'review' || action === 'unreview') { setReviewLater(sessionId, action === 'review'); return }
     if (action === 'archive') { void archiveSession(sessionId); return }
     if (action === 'unarchive') { void unarchiveSession(sessionId); return }
   }, [archiveSession, byId, copyText, folderActions, folderEntries, folderReadonly, forkSession, move,
-    pinSession, revealWorkspacePath, setPriority, setReviewLater, unpinSession, unarchiveSession,
+    pinSession, revealWorkspacePath, setPriority, unpinSession, unarchiveSession,
     workspaceMembers, workspaceOf, workspacePathBySession, workspaceReady])
 
   const startBulk = useCallback((workspaceId) => {
-    setPriorityView(false)
-    setSelected(new Set())
     setBulk({ workspaceId, selected: new Set() })
   }, [])
 
@@ -3380,7 +3371,7 @@ function SessionManagerRegion(props) {
   const renderRow = useCallback((sessionId, accountId, accountOrder, layout = {}) => {
     const {
       flat = false, pinnedSection = false,
-      selectable = false, selected = false, onToggleSelect, toggleLabel,
+      selectable = false, onToggleSelect, toggleLabel,
       groupedByPriority = false, folderScope,
     } = layout
     const summary = byId[sessionId]
@@ -3408,7 +3399,6 @@ function SessionManagerRegion(props) {
       currentId,
       archived: archivedSet.has(sessionId),
       pinned: pinnedSet.has(sessionId),
-      reviewLater: reviewIds.has(sessionId),
       t,
       dragging: drag?.sessionId === sessionId,
       dropHalf: dropTarget?.sessionId === sessionId ? dropTarget.half : null,
@@ -3437,7 +3427,7 @@ function SessionManagerRegion(props) {
       flat,
       pinnedSection,
       selectable: bulkActive ? true : selectable,
-      selected: bulkActive ? bulk.selected.has(sessionId) : selected,
+      selected: bulkActive ? bulk.selected.has(sessionId) : false,
       onToggleSelect: bulkActive ? handleToggleSelect : onToggleSelect,
       toggleLabel: bulkActive ? t('bulk.selectMode') : toggleLabel,
       groupedByPriority,
@@ -3449,45 +3439,89 @@ function SessionManagerRegion(props) {
   // `priorities` belongs here: without it the memoised renderer kept writing the
   // labels it saw when it was created, so a new P1–P4 choice only showed up after
   // something else rebuilt the rows.
-  }, [archivedSet, bulk, byId, currentId, drag, dropTarget, folderOptionsCache, handleAssignFolder, modelIndex, registerRow, reviewIds, subagentIndex,
+  }, [archivedSet, bulk, byId, currentId, drag, dropTarget, folderOptionsCache, handleAssignFolder, modelIndex, registerRow, subagentIndex,
     handleDragEnd, handleDragOverMulti, handleDragOverRow, handleFolderOver, handleToggleSelect, move, open,
     canRevealWorkspace, pinnedSet, priorities, selectAction, statusCache, statusOfId, t,
     workspaceLabelBySession, workspacePathBySession, workspaceOf])
 
   // Priority view: the same rows, grouped by the label they carry. Order inside a
-  // level follows the active ordering, so switching order still reads naturally.
-  const orderedIds = useMemo(() => {
-    const ids = []
-    const push = (id) => { if (!ids.includes(id)) ids.push(id) }
-    for (const id of pinnedOrder) push(id)
-    for (const group of tree.groups) for (const id of group.sessions) push(id)
-    return ids
-  }, [pinnedOrder, tree])
-  const reviewSessions = useMemo(
-    () => orderedIds.filter(id => reviewIds.has(id)),
-    [orderedIds, reviewIds],
-  )
-  const priorityLevels = useMemo(() => {
-    const buckets = PRIORITY.map(level => ({ level, label: t(`priority.${level}`), ids: [] }))
-    const unmarked = []
-    for (const id of orderedIds) {
-      if (archivedFilter === 'only' ? !archivedSet.has(id) : archivedFilter === 'default' && archivedSet.has(id)) continue
-      const level = priorityLevel(priorities?.[id])
-      const bucket = level === undefined ? undefined : buckets.find(candidate => candidate.level === level)
-      if (bucket) bucket.ids.push(id)
-      else if (level === undefined) unmarked.push(id)
+  // ⌘K / Ctrl+K is a window shortcut, so it is subscribed once and removed on
+  // cleanup: no listener survives the region, exactly like the drag gestures.
+  useEffect(() => {
+    const onKeyDown = (event) => {
+      if (!(event.metaKey || event.ctrlKey) || String(event.key).toLowerCase() !== 'k') return
+      event.preventDefault()
+      setPaletteOpen(value => !value)
     }
-    return { buckets, unmarked }
-  }, [orderedIds, priorities, archivedSet, archivedFilter, t])
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [])
+
+  // Items are built only while the palette is open: a profile with thousands of
+  // sessions must not pay for the list on every unrelated render.
+  const paletteItems = useMemo(() => {
+    if (!paletteOpen) return []
+    const commands = [
+      {
+        id: 'cmd:new',
+        kind: 'command',
+        label: t('palette.newSession'),
+        run: () => {
+          const workspaceId = currentWorkspaceId ?? workspaces[0]?.workspaceId
+          if (workspaceId !== undefined) startSession(workspaceId)
+        },
+      },
+    ]
+    // Actions on the session being read are offered only when one is open, and
+    // each goes through the same host call the row menu uses — the palette is a
+    // second seat for those calls, never a second implementation.
+    if (currentId !== undefined) {
+      const title = String(byId[currentId]?.displayTitle || byId[currentId]?.title || '')
+      const pinnedNow = pinnedSet.has(currentId)
+      commands.push({
+        id: 'cmd:pinCurrent',
+        kind: 'command',
+        label: t(pinnedNow ? 'palette.unpinCurrent' : 'palette.pinCurrent'),
+        hint: title,
+        run: () => { void (pinnedNow ? unpinSession(currentId) : pinSession(currentId)) },
+      })
+      commands.push({
+        id: 'cmd:archiveCurrent',
+        kind: 'command',
+        label: t('palette.archiveCurrent'),
+        hint: title,
+        run: () => { void archiveSession(currentId) },
+      })
+      commands.push({
+        id: 'cmd:copyCurrentId',
+        kind: 'command',
+        label: t('palette.copyCurrentId'),
+        run: () => { void copyText(currentId) },
+      })
+    }
+    const sessions = Object.values(byId)
+      .filter(row => row && row.blank !== true && row.origin !== SUBAGENT_ORIGIN)
+      .sort((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0))
+      .slice(0, 200)
+      .map(row => ({
+        id: `session:${row.id}`,
+        kind: 'session',
+        label: String(row.displayTitle || row.title || row.id),
+        hint: workspaceLabelBySession.get(row.id),
+        run: () => open(row.id),
+      }))
+    return [...commands, ...sessions]
+  }, [paletteOpen, byId, workspaces, currentId, currentWorkspaceId, t, archiveSession, open, startSession, priorityFilter,
+    pinSession, unpinSession, copyText, pinnedSet, workspaceLabelBySession, groupBy])
   // Opening a session from anywhere (a system notification, search, a link)
   // unfolds the blocks that hide its row and scrolls it into view. Only on a
   // change of the opened session: folding its block afterwards stays folded.
   const revealed = useRef(null)
   const pendingScroll = useRef(null)
   useEffect(() => {
-    if (searching || currentId === undefined || revealed.current === currentId) return
+    if (currentId === undefined || revealed.current === currentId) return
     const spot = locateSession({
-      sessionId: currentId, pinnedOrder, groups: tree.groups, folderViews, priorityLevels, priorityView,
+      sessionId: currentId, pinnedOrder, groups: displayTree.groups, folderViews,
     })
     if (spot === undefined) return
     revealed.current = currentId
@@ -3499,7 +3533,7 @@ function SessionManagerRegion(props) {
     }
     if (spot.folderKey !== undefined) setFolderCollapsed(state => (state[spot.folderKey] === true ? { ...state, [spot.folderKey]: false } : state))
     pendingScroll.current = currentId
-  }, [currentId, searching, pinnedOrder, tree, folderViews, priorityLevels, priorityView])
+  }, [currentId, pinnedOrder, displayTree, folderViews])
   useEffect(() => {
     const target = pendingScroll.current
     if (target === null) return
@@ -3508,16 +3542,6 @@ function SessionManagerRegion(props) {
     pendingScroll.current = null
     element.scrollIntoView?.({ block: 'nearest' })
   })
-  const markedCount = priorityLevels.buckets.reduce((total, bucket) => total + bucket.ids.length, 0)
-  const reviewedCount = reviewSessions.length
-  const toggleSelected = useCallback((sessionId) => {
-    setSelected((current) => {
-      const next = new Set(current)
-      if (next.has(sessionId)) next.delete(sessionId)
-      else next.add(sessionId)
-      return next
-    })
-  }, [])
   // The Host keeps a job roster only for sessions a surface asked to watch, so
   // the region subscribes on behalf of the rows that are actually on screen.
   // A row hidden behind a fold or a page is not watched: a stream per session in
@@ -3525,24 +3549,9 @@ function SessionManagerRegion(props) {
   const visibleIds = useMemo(() => {
     const ids = []
     if (!wide) return ids
-    if (searching) {
-      for (const node of results.nodes) ids.push(node.id)
-      return ids
-    }
-    if (reviewView) {
-      ids.push(...reviewSessions)
-      return ids
-    }
-    if (priorityView) {
-      for (const bucket of priorityLevels.buckets) {
-        if (levelCollapsed[bucket.level] !== true) ids.push(...bucket.ids)
-      }
-      if (levelCollapsed.unmarked === true) ids.push(...priorityLevels.unmarked)
-      return ids
-    }
     if (pinnedOrder.length > 0 && !pinnedCollapsed) ids.push(...pinnedOrder)
     if (projectsCollapsed) return ids
-    for (const group of tree.groups) {
+    for (const group of displayTree.groups) {
       if (collapsed[group.key] === true) continue
       const view = folderViews[group.key]
       if (view) {
@@ -3561,7 +3570,7 @@ function SessionManagerRegion(props) {
       ids.push(...pageRows(group.sessions, limit, required).visible)
     }
     return ids
-  }, [attention, collapsed, currentId, folderCollapsed, folderViews, levelCollapsed, pageSize, pages, pinnedCollapsed, pinnedOrder, priorityLevels, priorityView, projectsCollapsed, results, reviewSessions, reviewView, searching, tree, wide])
+  }, [attention, collapsed, currentId, folderCollapsed, folderViews, pageSize, pages, pinnedCollapsed, pinnedOrder, projectsCollapsed, displayTree, wide])
 
   // The key rather than the array: `children` is rebuilt with every snapshot,
   // so depending on the array would re-open every stream on every job tick.
@@ -3583,13 +3592,6 @@ function SessionManagerRegion(props) {
       }
     }
   }, [jobsReady, watchKey, watchRows])
-
-  const leavePriorityView = useCallback(() => {
-    setPriorityView(false)
-    setSelected(new Set())
-  }, [])
-  const priorityRow = (sessionId, options) => renderRow(sessionId, '', [], { flat: true, ...options })
-  const reviewRow = sessionId => renderRow(sessionId, '', [], { flat: true })
 
   // The body of a workspace that has folders: one collapsible section per
   // folder, then Unfiled when it still has rows. There is no chip row; the
@@ -3653,6 +3655,14 @@ function SessionManagerRegion(props) {
       }))
   }
 
+  // Archiving a workspace writes only this plugin's projection set. A bulk
+  // selection is scoped to one workspace, so hiding that group also leaves the
+  // mode: the bar would otherwise operate on rows nobody can see.
+  const archiveWorkspace = (workspaceId) => {
+    setWorkspaceArchived(workspaceId, true)
+    if (bulk !== null && bulk.workspaceId === workspaceId) setBulk(null)
+  }
+
   const renderGroup = (group) => {
     const view = folderViews[group.key]
     return h(Section, {
@@ -3679,15 +3689,24 @@ function SessionManagerRegion(props) {
           title: String(group.label),
         }),
         onNew: () => startSession(group.workspaceId),
+        // Everything that used to sit in its own row seat lives here now: each
+        // seat reserved 28px of name width whether or not it was visible.
+        folderLabel: t('folders.new'),
+        onNewFolder: folderReadonly ? undefined : () => openCreateFolder(group.workspaceId),
+        selectLabel: bulk !== null && bulk.workspaceId === group.workspaceId ? t('bulk.exit') : t('bulk.selectModeFull'),
+        selectActive: bulk !== null && bulk.workspaceId === group.workspaceId,
+        onSelectMode: () => (
+          bulk !== null && bulk.workspaceId === group.workspaceId ? leaveBulk() : startBulk(group.workspaceId)
+        ),
+        archiveLabel: t('action.archiveWorkspace'),
+        archiveBlockedLabel: t('action.archiveWorkspaceBlocked'),
+        archiveBlocked: currentWorkspaceId === group.workspaceId,
+        onArchive: () => archiveWorkspace(group.workspaceId),
         t,
       }),
       emptyLabel: group.sessions.length === 0 ? t('empty.workspace') : undefined,
       // The tree has no chip strip, so the workspace header is the only create
       // seat: it stays for both the first folder and every later one.
-      onNewFolder: group.workspaceId === undefined || folderReadonly
-        ? undefined
-        : () => openCreateFolder(group.workspaceId),
-      newFolderLabel: t('folders.new'),
       startLabel: t('action.newSession'),
       pageLimit: Math.max(pages[group.key] ?? pageSize, pageSize),
       pageRequired: requiredPageLimit(group.sessions, attention, currentId),
@@ -3707,11 +3726,6 @@ function SessionManagerRegion(props) {
       collapseLabel: t('sessions.collapse'),
       // Only a registered workspace can host a new session or be reordered.
       onStart: group.workspaceId === undefined ? undefined : () => startSession(group.workspaceId),
-      onSelectMode: group.workspaceId === undefined ? undefined : () => (
-        bulk !== null && bulk.workspaceId === group.workspaceId ? leaveBulk() : startBulk(group.workspaceId)
-      ),
-      selectLabel: bulk !== null && bulk.workspaceId === group.workspaceId ? t('bulk.exit') : t('bulk.selectModeFull'),
-      selectActive: bulk !== null && bulk.workspaceId === group.workspaceId,
       drag: groupDrag,
       drop: groupDrop && groupDrop.key === group.key ? groupDrop.half : null,
       dragging: groupDrag === group.key,
@@ -3724,7 +3738,7 @@ function SessionManagerRegion(props) {
       // last marked target, exactly like a session row.
       onDragEnd: (move) => {
         if (move !== null && move !== undefined) {
-          moveGroup(tree.groups.map(candidate => candidate.key), move.id, {
+          moveGroup(displayTree.groups.map(candidate => candidate.key), move.id, {
             key: move.target.id,
             half: move.target.half,
           })
@@ -3735,14 +3749,11 @@ function SessionManagerRegion(props) {
     })
   }
 
-  if (!wide) {
-    // The rail: the shell owns the icon column; the region only needs an entry
-    // that expands the sidebar back to its wide form.
-    return h('div', { className: 'dsm-region' },
-      h('button', { type: 'button', className: 'dsm-section-header', onClick: expandSidebar, 'aria-label': t('section.workspaces') }, h(IconChevronRightOutlineRegular, { size: 12 })))
-  }
-
-  const viewKey = searching ? 'search' : attentionOnly ? 'attention' : reviewView ? 'review' : priorityView ? 'priority' : 'tree'
+  // The scroll target is keyed by the active view, so both the ref and its
+  // restore effect sit above the narrow rail's early return: a hook that only
+  // runs on the wide branch changes the hook count between renders, which React
+  // rejects once the sidebar collapses and expands again.
+  const viewKey = attentionOnly ? 'attention' : workspaceArchiveView ? 'workspaceArchive' : 'tree'
   const bodyRef = useRef(null)
   useEffect(() => {
     const host = bodyRef.current
@@ -3750,77 +3761,30 @@ function SessionManagerRegion(props) {
     host.scrollTop = scrollMemory.get(viewKey) ?? 0
   }, [viewKey])
 
+  if (!wide) {
+    // The rail: the shell owns the icon column; the region only needs an entry
+    // that expands the sidebar back to its wide form.
+    return h('div', { className: 'dsm-region' },
+      h('button', { type: 'button', className: 'dsm-section-header', onClick: expandSidebar, 'aria-label': t('section.workspaces') }, h(IconChevronRightOutlineRegular, { size: 12 })))
+  }
+
   // Every indentation rule reads one custom property; the settings page's
   // accepted Config writes them on the region root, so a change repaints without
   // a stylesheet edit.
   const layoutStyle = appearanceStyle(appearance)
   const region = h('div', { className: 'dsm-region', style: layoutStyle },
     h('div', { className: 'dsm-head' },
-      searchOpen
-        ? h('span', { className: 'dsm-search' },
-          h('input', {
-            className: 'dsm-search-input',
-            type: 'search',
-            value: query,
-            autoFocus: true,
-            'aria-label': t('search.aria'),
-            placeholder: t('search.placeholder'),
-            onChange: event => setQuery(event.target.value),
-            onKeyDown: (event) => {
-              if (event.key !== 'Escape') return
-              event.stopPropagation()
-              setQuery('')
-              setSearchOpen(false)
-            },
-          }))
-        : h('span', { className: 'dsm-head-label' }, t('section.workspaces')),
+      h('span', { className: 'dsm-head-label' }, t('section.workspaces')),
       h('span', { className: 'dsm-head-spacer' }),
-      needsAttention.length === 0 && !attentionOnly ? null : h('button', {
+      // Search lives in the palette now: the head keeps one seat for it instead
+      // of a second input with its own open state, debounce and clear button.
+      h('button', {
         type: 'button',
         className: 'dsm-head-action',
-        'data-active': attentionOnly ? 'true' : undefined,
-        title: attentionOnly ? t('attention.exit') : t('attention.show', { n: needsAttention.length }),
-        'aria-label': attentionOnly ? t('attention.exit') : t('attention.show', { n: needsAttention.length }),
-        'aria-pressed': String(attentionOnly),
-        onClick: () => { setAttentionOnly(value => !value); setReviewView(false); setPriorityView(false) },
-      }, h(IconQueueOutlineRegular, { size: 16 }),
-      h('span', { className: 'dsm-attn-badge', 'aria-hidden': 'true' }, String(needsAttention.length))),
-      reviewedCount === 0 && !reviewView ? null : h('button', {
-        type: 'button',
-        className: 'dsm-head-action',
-        'data-active': reviewView ? 'true' : undefined,
-        title: reviewView ? t('view.reviewExit') : t('view.review', { n: reviewedCount }),
-        'aria-label': reviewView ? t('view.reviewExit') : t('view.review', { n: reviewedCount }),
-        'aria-pressed': String(reviewView),
-        onClick: () => {
-          if (reviewView) setReviewView(false)
-          else { setReviewView(true); setAttentionOnly(false); setPriorityView(false) }
-        },
-      }, h(IconCheckCircleOutlineRegular, { size: 16 }),
-      h('span', { className: 'dsm-attn-badge', 'aria-hidden': 'true' }, String(reviewedCount))),
-      searchOpen ? null : h('button', {
-        type: 'button',
-        className: 'dsm-head-action',
-        title: t('search.placeholder'),
-        'aria-label': t('search.placeholder'),
-        onClick: () => setSearchOpen(true),
+        title: t('palette.open'),
+        'aria-label': t('palette.open'),
+        onClick: () => setPaletteOpen(true),
       }, h(IconSearchOutlineRegular, { size: 16 })),
-      searchOpen ? null : h('button', {
-        type: 'button',
-        className: 'dsm-head-action',
-        'data-active': priorityView ? 'true' : undefined,
-        title: priorityView ? t('view.priorityExit') : t('view.priority'),
-        'aria-label': priorityView ? t('view.priorityExit') : t('view.priority'),
-        'aria-pressed': String(priorityView),
-        onClick: () => { if (priorityView) leavePriorityView(); else { setPriorityView(true); setReviewView(false); setAttentionOnly(false) } },
-      }, h('span', { className: 'dsm-pbadge', 'aria-hidden': 'true' }, 'P')),
-      searchOpen ? h('button', {
-        type: 'button',
-        className: 'dsm-head-action',
-        title: t('search.clear'),
-        'aria-label': t('search.clear'),
-        onClick: () => { setQuery(''); setSearchOpen(false) },
-      }, h(IconCloseFillRegular, { size: 14 })) : null,
       // `Menu` owns no trigger of its own: the anchor's own click toggles the
       // controlled `open`, and the current modes come back as `selectedIds`.
       h(Menu, {
@@ -3834,41 +3798,50 @@ function SessionManagerRegion(props) {
           onClick: () => setViewOpen(value => !value),
         }, h(IconSlidersTwoOutlineRegular, { size: 16 })),
         items: [
+          { id: 'paletteOpen', label: t('palette.open'), icon: h(IconSearchOutlineRegular) },
+          { type: 'separator', id: 'sep-palette' },
           { type: 'label', id: 'order-label', text: t('view.order') },
           { id: 'orderManual', label: t('view.orderManual'), icon: h(IconChevronsUpDownOutlineRegular) },
           { id: 'orderUpdated', label: t('view.orderUpdated'), icon: h(IconClockOutlineRegular) },
-          { type: 'separator', id: 'sep-order' },
+          { type: 'separator', id: 'sep-group' },
+          { type: 'label', id: 'group-label', text: t('view.group') },
+          { id: 'groupWorkspace', label: t('view.groupWorkspace'), icon: h(IconFolderCloseRegular) },
+          { id: 'groupPriority', label: t('view.groupPriority'), icon: h(IconChevronDownOutlineRegular) },
+          { type: 'separator', id: 'sep-workspace' },
+          { type: 'separator', id: 'sep-archived' },
           { type: 'label', id: 'archived-label', text: t('view.archived') },
           { id: 'archivedDefault', label: t('view.archivedDefault'), icon: h(IconArchiveOffOutlineRegular) },
           { id: 'archivedShow', label: t('view.archivedShow'), icon: h(IconQueueOutlineRegular) },
           { id: 'archivedOnly', label: t('view.archivedOnly'), icon: h(IconArchiveCheckOutlineRegular) },
-          { type: 'separator', id: 'sep-auto' },
-          { type: 'label', id: 'auto-label', text: t('view.autoArchive') },
-          { id: 'autoOff', label: t('view.autoArchiveOff') },
-          { id: 'auto7', label: autoLabel(7) },
-          { id: 'auto30', label: autoLabel(30) },
-          { id: 'auto90', label: autoLabel(90) },
+          { type: 'separator', id: 'sep-workspace-archive' },
+          { type: 'label', id: 'workspace-archive-label', text: t('view.workspaceArchive') },
+          { id: 'workspaceArchiveOpen', label: t('view.workspaceArchiveOpen'), icon: h(IconArchiveCheckOutlineRegular) },
           { type: 'separator', id: 'sep-yield' },
           { id: 'yieldTakeover', label: t('view.yield') },
         ],
         selectedIds: [
           orderBy === 'manual' ? 'orderManual' : 'orderUpdated',
+          groupBy === 'priority' ? 'groupPriority' : 'groupWorkspace',
           archivedFilter === 'show' ? 'archivedShow'
             : archivedFilter === 'only' ? 'archivedOnly' : 'archivedDefault',
-          autoArchiveRead.days === 7 ? 'auto7'
-            : autoArchiveRead.days === 30 ? 'auto30'
-              : autoArchiveRead.days === 90 ? 'auto90' : 'autoOff',
+          ...(workspaceArchiveView ? ['workspaceArchiveOpen'] : []),
         ],
         onSelect: (id) => {
-          if (id === 'orderManual') setOrderBy('manual')
-          else if (id === 'orderUpdated') setOrderBy('updated')
-          else if (id === 'archivedDefault') setArchivedFilter('default')
+          if (id === 'archivedDefault') setArchivedFilter('default')
           else if (id === 'archivedShow') setArchivedFilter('show')
           else if (id === 'archivedOnly') setArchivedFilter('only')
-          else if (id === 'autoOff') setAutoArchive(null)
-          else if (id === 'auto7') setAutoArchive(7)
-          else if (id === 'auto30') setAutoArchive(30)
-          else if (id === 'auto90') setAutoArchive(90)
+          if (id === 'paletteOpen') setPaletteOpen(true)
+          else if (id === 'orderManual') setOrderBy('manual')
+          else if (id === 'orderUpdated') setOrderBy('updated')
+          else if (id === 'groupWorkspace') setGroupBy('workspace')
+          else if (id === 'groupPriority') setGroupBy('priority')
+          else if (id === 'workspaceArchiveOpen') {
+            // One view at a time: the archive list replaces priority instead of
+            // stacking under it.
+            setWorkspaceArchiveView(value => !value)
+            setPriorityView(false)
+            setAttentionOnly(false)
+          }
           else if (id === 'yieldTakeover') setTakeover(false)
           setViewOpen(false)
         },
@@ -3886,7 +3859,43 @@ function SessionManagerRegion(props) {
         onClick: () => { addWorkspace().catch(reportFailure) },
       }, h(IconProjectAddOutlineRegular, { size: 16 })),
     ),
-    bulk !== null && !searching && !priorityView ? h('div', { className: 'dsm-bulk' },
+    // A permanent filter strip under the title: filters are a mode, so the mode
+    // has to stay visible. Chips toggle in place and compose.
+    h('div', { className: 'dsm-filters', role: 'group', 'aria-label': t('filter.label') },
+      needsAttention.length === 0 && !attentionOnly ? null : h('button', {
+        type: 'button',
+        className: 'dsm-chip',
+        'data-active': attentionOnly ? 'true' : undefined,
+        'aria-pressed': String(attentionOnly),
+        title: attentionOnly ? t('attention.exit') : t('attention.show', { n: needsAttention.length }),
+        onClick: () => setAttentionOnly(value => !value),
+      }, t('palette.attention'),
+      needsAttention.length === 0 ? null : h('span', { className: 'dsm-chip-count' }, String(needsAttention.length))),
+      PRIORITY.map(level => h('button', {
+        key: `chip:${level}`,
+        type: 'button',
+        className: 'dsm-chip',
+        'data-level': level,
+        'data-active': priorityFilter.has(level) ? 'true' : undefined,
+        'aria-pressed': String(priorityFilter.has(level)),
+        title: t(`priority.${level}`),
+        'aria-label': t(`priority.${level}`),
+        onClick: () => setPriorityFilter((current) => {
+          const next = new Set(current)
+          if (next.has(level)) next.delete(level)
+          else next.add(level)
+          return next
+        }),
+      }, level.toUpperCase())),
+      attentionOnly || priorityFilter.size > 0 ? h('button', {
+        type: 'button',
+        className: 'dsm-chip dsm-chip-clear',
+        title: t('filter.clear'),
+        'aria-label': t('filter.clear'),
+        onClick: () => { setAttentionOnly(false); setPriorityFilter(new Set()) },
+      }, h(IconCloseFillRegular, { size: 12 })) : null,
+    ),
+    bulk !== null ? h('div', { className: 'dsm-bulk' },
       h('span', { className: 'dsm-bulk-count' }, t('bulk.count', { n: bulk.selected.size })),
       h('span', { className: 'dsm-bulk-actions' },
         h(Menu, {
@@ -3916,6 +3925,35 @@ function SessionManagerRegion(props) {
           className: 'dsm-bulk-action',
           onClick: selectAllInBulk,
         }, t('bulk.all')),
+        // Priority is set on the selection here too: it used to live only inside
+        // the priority view, which made that view the only way to label in bulk.
+        h('span', { className: 'dsm-bulk-sep', 'aria-hidden': 'true' }),
+        PRIORITY.map(level => h('button', {
+          key: `level:${level}`,
+          type: 'button',
+          className: 'dsm-bulk-action',
+          disabled: bulk.selected.size === 0,
+          title: t(`priority.${level}`),
+          'aria-label': t(`priority.${level}`),
+          onClick: () => setPriorities([...bulk.selected], level),
+        }, level.toUpperCase())),
+        h('button', {
+          type: 'button',
+          className: 'dsm-bulk-action',
+          disabled: bulk.selected.size === 0,
+          title: t('priority.none'),
+          'aria-label': t('priority.none'),
+          onClick: () => setPriorities([...bulk.selected], 'none'),
+        }, t('priority.none')),
+        h('span', { className: 'dsm-bulk-sep', 'aria-hidden': 'true' }),
+        // Archiving is a clear-out action: it sits at the tail, styled secondary,
+        // never between the level buttons it has nothing to do with.
+        h('button', {
+          type: 'button',
+          className: 'dsm-bulk-action dsm-bulk-secondary',
+          disabled: bulk.selected.size === 0,
+          onClick: () => setBulkConfirm([...bulk.selected]),
+        }, t('bulk.archive')),
         h('button', {
           type: 'button',
           className: 'dsm-bulk-action dsm-bulk-done',
@@ -3924,188 +3962,49 @@ function SessionManagerRegion(props) {
       ),
       h('span', { className: 'dsm-bulk-hint' }, t('bulk.scope')),
     ) : null,
-    priorityView && !searching ? h('div', { className: 'dsm-bulk' },
-      h('span', { className: 'dsm-bulk-count' }, t('bulk.selected', { n: selected.size })),
-      h('span', { className: 'dsm-bulk-actions' },
-        PRIORITY.map(level => h('button', {
-          key: level,
-          type: 'button',
-          className: 'dsm-bulk-action',
-          'data-level': level,
-          disabled: selected.size === 0,
-          onClick: () => setPriorities([...selected], level),
-        }, level.toUpperCase())),
-        h('button', {
-          type: 'button',
-          className: 'dsm-bulk-action dsm-bulk-clear',
-          disabled: selected.size === 0,
-          onClick: () => setPriorities([...selected], 'none'),
-        }, t('priority.none')),
-        h('span', { className: 'dsm-bulk-sep', 'aria-hidden': 'true' }),
-        h('button', {
-          type: 'button',
-          className: 'dsm-bulk-action',
-          disabled: markedCount === 0,
-          onClick: () => setSelected(new Set([...priorityLevels.buckets.flatMap(bucket => bucket.ids)])),
-        }, t('bulk.marked')),
-        h('button', {
-          type: 'button',
-          className: 'dsm-bulk-action',
-          disabled: selected.size === 0,
-          onClick: () => setSelected(new Set()),
-        }, t('bulk.none')),
-        h('span', { className: 'dsm-bulk-sep', 'aria-hidden': 'true' }),
-        // Archiving is a clear-out action: it sits at the tail, styled secondary,
-        // never between the level buttons it has nothing to do with.
-        h('button', {
-          type: 'button',
-          className: 'dsm-bulk-action dsm-bulk-secondary',
-          disabled: selected.size === 0,
-          onClick: () => {
-            const ids = [...selected]
-            setSelected(new Set())
-            Promise.resolve(archiveMany(ids)).then((result) => {
-              if (result?.failed > 0) reportFailure(new Error(t('notice.archiveBulkFailed', { n: result.failed })))
-            }).catch(reportFailure)
-          },
-        }, t('bulk.archive')),
-        h('button', {
-          type: 'button',
-          className: 'dsm-bulk-action dsm-bulk-done',
-          onClick: leavePriorityView,
-        }, t('bulk.done')),
-      ),
-      h('span', { className: 'dsm-bulk-hint' }, t('bulk.hint')),
-    ) : null,
     h('div', {
       className: 'dsm-body',
       'data-filter': archivedFilter,
       ref: bodyRef,
       onScroll: (event) => { scrollMemory.set(viewKey, event.currentTarget.scrollTop) },
     },
-      searching ? h('div', { className: 'dsm-list' },
-        search.phase === 'error' ? h('div', { className: 'dsm-search-meta' }, `${t('search.failed')}${search.message ?? ''}`) : null,
-        search.phase === 'local' ? h('div', { className: 'dsm-search-meta' }, t('search.local')) : null,
-        search.phase === 'loading' ? h('div', { className: 'dsm-search-meta' }, t('search.loading')) : null,
-        search.phase === 'slow' ? h('div', { className: 'dsm-search-meta' }, t('search.slow')) : null,
-        results.nodes.length === 0 && search.phase !== 'loading' && search.phase !== 'slow'
-          ? h('div', { className: 'dsm-empty' }, t('search.none'))
+      // --- workspace archive view: what this plugin currently hides ----------
+      workspaceArchiveView ? h('div', { className: 'dsm-list' },
+        archivedWorkspaces.items.length === 0 && archivedWorkspaces.orphans.length === 0
+          ? h('div', { className: 'dsm-empty' },
+            h('div', null, t('workspaceArchive.empty')),
+            h('div', { className: 'dsm-archive-hint' }, t('workspaceArchive.hint')))
           : null,
-        results.nodes.map(node => {
-          const summary = byId[node.id] ?? { displayTitle: node.title, updatedAt: 0 }
-          return h(SessionRow, {
-            key: node.id,
-            sessionId: node.id,
-            summary,
-            status: statusOfId(node.id),
-            accountId: undefined,
-            accountOrder: [],
-            currentId,
-            archived: archivedSet.has(node.id),
-            pinned: pinnedSet.has(node.id),
-            reviewLater: reviewIds.has(node.id),
-            t,
-            drag: null,
-            dropTarget: null,
-            onDragStart: () => {},
-            onDragOverRow: () => {},
-            onDragEnd: () => {},
-            onOpen: open,
-            onSelectAction: selectAction,
-            onMove: () => {},
-            workspaceLabel: node.workspace,
-            workspacePath: workspacePathBySession.get(node.id),
-            canReveal: canRevealWorkspace,
-            stacked: true,
-            snippet: node.snippet,
-            titleMatch: node.titleMatch,
-            canReorder: false,
-            flat: true,
-          })
-        }),
-        results.hasMore ? h('div', { className: 'dsm-search-meta' }, t('search.more')) : null,
+        archivedWorkspaces.items.map(workspace => h('div', {
+          key: workspace.workspaceId,
+          className: 'dsm-archive-row',
+        },
+        h('span', {
+          className: 'dsm-archive-label',
+          title: workspace.path,
+        }, workspace.title || workspace.path || workspace.workspaceId),
+        h('span', { className: 'dsm-archive-count' },
+          t('workspaceArchive.sessions', { n: (workspace.sessionIds || []).length })),
+        h('button', {
+          type: 'button',
+          className: 'dsm-archive-restore',
+          onClick: () => setWorkspaceArchived(workspace.workspaceId, false),
+        }, t('workspaceArchive.restore')),
+        )),
+        archivedWorkspaces.orphans.map(id => h('div', {
+          key: `orphan:${id}`,
+          className: 'dsm-archive-row',
+          'data-orphan': 'true',
+        },
+        h('span', { className: 'dsm-archive-label' }, id),
+        h('button', {
+          type: 'button',
+          className: 'dsm-archive-restore',
+          onClick: () => setWorkspaceArchived(id, false),
+        }, t('workspaceArchive.restore')),
+        )),
       ) : null,
-      // --- review-later view: durable plugin marks, newest active first ------
-      searching ? null : attentionOnly ? h('div', { className: 'dsm-list' },
-        needsAttention.length === 0 ? h('div', { className: 'dsm-empty' }, t('attention.none')) : null,
-        needsAttention.map((sessionId) => {
-          const summary = byId[sessionId] ?? { displayTitle: sessionId, updatedAt: 0 }
-          return h(SessionRow, {
-            key: sessionId,
-            sessionId,
-            summary,
-            status: statusOfId(sessionId),
-            accountId: undefined,
-            accountOrder: [],
-            currentId,
-            archived: archivedSet.has(sessionId),
-            pinned: pinnedSet.has(sessionId),
-            reviewLater: reviewIds.has(sessionId),
-            t,
-            drag: null,
-            dropTarget: null,
-            onDragStart: () => {},
-            onDragOverRow: () => {},
-            onDragEnd: () => {},
-            onOpen: open,
-            onSelectAction: selectAction,
-            onMove: () => {},
-            workspaceLabel: workspaceLabelBySession.get(sessionId),
-            workspacePath: workspacePathBySession.get(sessionId),
-            canReveal: canRevealWorkspace,
-            canReorder: false,
-            flat: true,
-          })
-        }),
-      ) : reviewView ? h('div', { className: 'dsm-list' },
-        reviewSessions.length === 0 ? h('div', { className: 'dsm-empty' }, t('review.empty')) : null,
-        reviewSessions.map(reviewRow),
-      ) : priorityView ? h('div', { className: 'dsm-levels' },
-        markedCount === 0 && priorityLevels.unmarked.length === 0
-          ? h('div', { className: 'dsm-empty' }, t('priority.empty'))
-          : null,
-        priorityLevels.buckets.map(bucket => bucket.ids.length === 0 ? null : h(Section, {
-          key: `level-${bucket.level}`,
-          sectionKey: `level-${bucket.level}`,
-          label: bucket.label,
-          count: bucket.ids.length,
-          expanded: levelCollapsed[bucket.level] !== true,
-          onToggle: () => setLevelCollapsed(state => ({ ...state, [bucket.level]: state[bucket.level] !== true })),
-          sessions: bucket.ids,
-          renderRow: sessionId => priorityRow(sessionId, {
-            selectable: true,
-            selected: selected.has(sessionId),
-            onToggleSelect: toggleSelected,
-            toggleLabel: t('bulk.select'),
-            groupedByPriority: true,
-          }),
-          pageLimit: Number.MAX_SAFE_INTEGER,
-          folder: false,
-          heading: true,
-        })),
-        priorityLevels.unmarked.length === 0 ? null : h(Section, {
-          key: 'level-unmarked',
-          sectionKey: 'level-unmarked',
-          label: t('section.unmarked'),
-          count: priorityLevels.unmarked.length,
-          // Unmarked rows start folded: the view opens on what is labelled, and
-          // the fold is there when the point is to label something new.
-          expanded: levelCollapsed.unmarked === true,
-          onToggle: () => setLevelCollapsed(state => ({ ...state, unmarked: state.unmarked !== true })),
-          sessions: priorityLevels.unmarked,
-          renderRow: sessionId => priorityRow(sessionId, {
-            selectable: true,
-            selected: selected.has(sessionId),
-            onToggleSelect: toggleSelected,
-            toggleLabel: t('bulk.select'),
-            groupedByPriority: true,
-          }),
-          pageLimit: Number.MAX_SAFE_INTEGER,
-          folder: false,
-          heading: true,
-        }),
-      ) : null,
-      searching ? null : reviewView ? null : priorityView ? null : pinnedOrder.length > 0 ? h(Section, {
+      workspaceArchiveView ? null : pinnedOrder.length > 0 ? h(Section, {
         sectionKey: '__pinned__',
         label: t('section.pinned'),
         count: pinnedOrder.length,
@@ -4119,10 +4018,10 @@ function SessionManagerRegion(props) {
         folder: false,
         heading: true,
       }) : null,
-      searching || reviewView || priorityView ? null : workspaceReady ? (tree.groups.length === 0
+      workspaceArchiveView ? null : workspaceReady ? (displayTree.groups.length === 0 && displayTree.pinned.length === 0
         ? h('div', { className: 'dsm-empty' },
-          h('div', null, t('empty.none')),
-          h('button', {
+          h('div', null, attentionOnly ? t('filter.empty') : t('empty.none')),
+          attentionOnly ? null : h('button', {
             type: 'button',
             className: 'dsm-empty-action',
             onClick: () => { addWorkspace().catch(reportFailure) },
@@ -4133,7 +4032,7 @@ function SessionManagerRegion(props) {
       // The project block is one fold around every workspace group, so the two
       // sections read the same way and each keeps its header on screen while it
       // scrolls (Codex's session list does the same).
-      searching || reviewView || priorityView ? null : h('div', { className: 'dsm-project' },
+      h('div', { className: 'dsm-project' },
         h('div', { className: 'dsm-project-header', role: 'heading', 'aria-level': 2 },
           h('button', {
             type: 'button',
@@ -4146,13 +4045,57 @@ function SessionManagerRegion(props) {
               ? h(IconChevronRightOutlineRegular, { size: 12 })
               : h(IconChevronDownOutlineRegular, { size: 12 })),
           h('span', { className: 'dsm-heading-label' }, t('section.projects')),
-          tree.groups.length > 0 ? h('span', { className: 'dsm-heading-count' }, String(tree.groups.length)) : null),
+          displayTree.groups.length > 0 ? h('span', { className: 'dsm-heading-count' }, String(displayTree.groups.length)) : null),
         ),
-        projectsCollapsed ? null : tree.groups.map(renderGroup),
+        projectsCollapsed ? null : displayTree.groups.map(renderGroup),
       ),
     ),
     notice ? h('div', { className: 'dsm-notice', role: 'alert', 'data-tone': notice.tone ?? 'info' }, notice.text ?? notice,
       h('button', { type: 'button', onClick: clearNotice }, t('dialog.close'))) : null,
+    h(CommandPalette, {
+      open: paletteOpen,
+      items: paletteItems,
+      onClose: () => setPaletteOpen(false),
+      // The host content index is the same search the sidebar uses; the palette
+      // only re-shapes its rows so a hit opens like any other item.
+      onSearch: (term) => Promise.resolve(searchSessions(term)).then(result => (result?.items ?? []).map(item => ({
+        id: `session:${item.sessionId}`,
+        kind: 'session',
+        label: String(item.title ?? item.sessionId),
+        hint: item.snippet,
+        run: () => open(item.sessionId),
+      }))).catch(() => []),
+      t,
+    }),
+    // Bulk archive asks before it acts: the selection can be long, the action
+    // has no inline undo, and the count is the whole point of the question.
+    h(Modal, {
+      open: bulkConfirm !== null,
+      onClose: () => setBulkConfirm(null),
+      title: t('bulk.confirmTitle'),
+      closeLabel: t('dialog.close'),
+    }, h('div', { className: 'dsm-confirm' },
+      h('p', { className: 'dsm-confirm-body' }, t('bulk.confirmBody', { n: bulkConfirm?.length ?? 0 })),
+      h('div', { className: 'dsm-confirm-actions' },
+        h('button', {
+          type: 'button',
+          className: 'dsm-confirm-cancel',
+          onClick: () => setBulkConfirm(null),
+        }, t('dialog.cancel')),
+        h('button', {
+          type: 'button',
+          className: 'dsm-confirm-danger',
+          onClick: () => {
+            const ids = bulkConfirm ?? []
+            setBulkConfirm(null)
+            setSelected(new Set())
+            Promise.resolve(archiveMany(ids)).then((result) => {
+              if (result?.failed > 0) reportFailure(new Error(t('notice.archiveBulkFailed', { n: result.failed })))
+            }).catch(reportFailure)
+          },
+        }, t('bulk.confirmAction')),
+      ),
+    )),
     h(FolderDialog, {
       request: folderDialog,
       folders: folderDialog ? (folderEntries.get(folderDialog.workspaceId)?.folders ?? []) : [],
@@ -4181,6 +4124,108 @@ function SessionManagerRegion(props) {
  * @param {object} props - `{ request, onSubmit, onCancel, t }`.
  * @returns {object|null} the modal while a rename is pending.
  */
+/**
+ * The command palette: one seat for the actions this takeover view would
+ * otherwise have to redraw one by one.
+ *
+ * Everything it runs is either a host action the region already owns or a view
+ * switch; it keeps no data past the open modal and no state of its own. That is
+ * the point of the seat: a takeover list stops growing a bespoke widget per
+ * feature and keeps one entry point instead.
+ *
+ * @param {object} props - `{ open, items, onClose, t }`.
+ * @returns {object|null} the modal while open.
+ */
+function CommandPalette({ open, items, onClose, onSearch, t }) {
+  const [query, setQuery] = useState('')
+  const [index, setIndex] = useState(0)
+  // The content index is asynchronous and returns matches the local list never
+  // had. The callback lives in a ref so a parent re-render does not restart the
+  // debounced request, and the request is cancelled when the palette closes.
+  const searchRef = useRef(onSearch)
+  searchRef.current = onSearch
+  const [content, setContent] = useState([])
+  // A fresh keystroke starts from the top; the palette never reopens on the
+  // previous query, which would make Enter unpredictable.
+  useEffect(() => { if (open) { setQuery(''); setIndex(0); setContent([]) } }, [open])
+  useEffect(() => {
+    const term = String(query ?? '').trim()
+    const search = searchRef.current
+    if (!open || term === '' || typeof search !== 'function') { setContent([]); return undefined }
+    let cancelled = false
+    const timer = window.setTimeout(() => {
+      Promise.resolve(search(term)).then((rows) => {
+        if (!cancelled) setContent(Array.isArray(rows) ? rows : [])
+      }).catch(() => { if (!cancelled) setContent([]) })
+    }, 180)
+    return () => { cancelled = true; window.clearTimeout(timer) }
+  }, [open, query])
+  const matched = useMemo(() => {
+    const list = Array.isArray(items) ? items : []
+    const term = String(query ?? '').trim().toLowerCase()
+    if (term === '') return list
+    const local = list.filter(item => String(item.label ?? '').toLowerCase().includes(term) || String(item.hint ?? '').toLowerCase().includes(term))
+    // Content hits come last and never duplicate a row the local list already
+    // shows: both use the host session id as their palette id.
+    const seen = new Set(local.map(item => item.id))
+    const remote = (Array.isArray(content) ? content : []).filter(item => !seen.has(item.id))
+    return [...local, ...remote]
+  }, [items, query, content])
+  useEffect(() => { if (index >= matched.length) setIndex(0) }, [matched, index])
+  if (!open) return null
+  const run = (item) => { if (item === undefined) return; onClose(); item.run() }
+  return h(Modal, {
+    open: true,
+    onClose,
+    title: t('palette.title'),
+    closeLabel: t('dialog.close'),
+  }, h('div', { className: 'dsm-palette' },
+    h('input', {
+      className: 'dsm-palette-input',
+      value: String(query ?? ''),
+      autoFocus: true,
+      placeholder: t('palette.placeholder'),
+      'aria-label': t('palette.title'),
+      onChange: (event) => { setQuery(event.target.value); setIndex(0) },
+      onKeyDown: (event) => {
+        if (event.key === 'ArrowDown') {
+          event.preventDefault()
+          setIndex(current => (matched.length === 0 ? 0 : (current + 1) % matched.length))
+        } else if (event.key === 'ArrowUp') {
+          event.preventDefault()
+          setIndex(current => (matched.length === 0 ? 0 : (current - 1 + matched.length) % matched.length))
+        } else if (event.key === 'Enter') {
+          event.preventDefault()
+          run(matched[index])
+        }
+      },
+    }),
+    h('div', { className: 'dsm-palette-list', role: 'listbox', 'aria-label': t('palette.title') },
+      matched.length === 0 ? h('div', { className: 'dsm-empty' }, t('palette.empty')) : null,
+      // Two sections so commands never read as sessions: the heading appears
+      // once, where the kind changes.
+      matched.map((item, position) => h(React.Fragment, { key: item.id },
+        position > 0 && item.kind !== matched[position - 1].kind
+          ? h('div', { className: 'dsm-palette-section' }, item.kind === 'session' ? t('palette.sessions') : t('palette.commands'))
+          : null,
+        h('button', {
+          type: 'button',
+          role: 'option',
+          className: 'dsm-palette-item',
+          'data-dsm-palette': item.id,
+          'data-palette-kind': item.kind,
+          'aria-selected': String(position === index),
+          'data-active': position === index ? 'true' : undefined,
+          onMouseEnter: () => setIndex(position),
+          onClick: () => run(item),
+        }, h('span', { className: 'dsm-palette-label' }, item.label),
+        item.hint === undefined ? null : h('span', { className: 'dsm-palette-hint' }, item.hint),
+        )),
+      )),
+    h('div', { className: 'dsm-palette-meta' }, t('palette.hint')),
+  ))
+}
+
 /* ------------------------------------------------------------------ *
  * Dialogs — rename and folder management.
  * ------------------------------------------------------------------ */
@@ -4431,9 +4476,8 @@ function apply(ctx) {
   })()
 
   const priorities = priorityStore(require)
-  const reviewLater = reviewLaterStore(require)
   const folders = folderStore(require)
-  const autoArchive = autoArchiveStore(require)
+  const workspaceArchive = archivedWorkspacesStore(require)
   const takeover = takeoverStore(require)
   const resumeHint = resumeHintStore(require)
   // The plugin's Host Config through the shared settings surface. The settings
@@ -4619,10 +4663,8 @@ function apply(ctx) {
         pinSessionAsync: sessionId => Promise.resolve().then(() => ctx.uiWorkspace.pinSession(sessionId)),
         unpinSessionAsync: sessionId => Promise.resolve().then(() => ctx.uiWorkspace.unpinSession(sessionId)),
         archiveSession: sessionId => invoke(() => ctx.uiWorkspace.archiveSession(sessionId)),
-        setAutoArchive: days => autoArchive.set(readAutoArchive({ days })),
       setTakeover: next => takeover.set({ mode: next ? 'on' : 'off' }),
       reportNotice: message => noticeSource.set(String(message), 'success'),
-        autoArchiveStore: autoArchive,
         // Bulk archive is one call so a sweep and the priority view share the same
         // failure accounting: each session is still its own host write.
         archiveMany: sessionIds => Promise.allSettled((sessionIds || []).map(
@@ -4677,8 +4719,8 @@ function apply(ctx) {
         clearNotice: () => noticeSource.set(null),
         // The stores themselves ride the face so the region can subscribe on its own.
         priorityStore: priorities,
-        reviewStore: reviewLater,
         folderStore: folders,
+        workspaceArchiveStore: workspaceArchive,
         folderActions,
         // Priority labels are plugin-owned state, so the write lives beside the
         // store rather than in the region that renders it.
@@ -4699,11 +4741,14 @@ function apply(ctx) {
           else next[sessionId] = level
           priorities.set(next)
         },
-        setReviewLater: (sessionId, marked) => {
-          const read = readReviewState(reviewLater.getSnapshot())
+        // Workspace archiving is plugin-owned projection state, so the write
+        // lives beside the store. A read-only (future-schema) snapshot never
+        // writes, which keeps an older plugin from erasing newer marks.
+        setWorkspaceArchived: (workspaceId, archived) => {
+          const read = readArchivedWorkspaces(workspaceArchive.getSnapshot())
           if (read.mode === 'readonly') return
-          const next = setReviewLater(read.state, sessionId, marked)
-          if (next !== read.state) reviewLater.set(next)
+          const next = setWorkspaceArchived(read.state, workspaceId, archived)
+          if (next !== read.state) workspaceArchive.set(next)
         },
         // The region only reads the accepted Config; the settings page owns the
         // writes, so this face stays free of a second appearance store.

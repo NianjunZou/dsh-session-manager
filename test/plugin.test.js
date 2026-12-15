@@ -65,7 +65,91 @@ test('dsh.client.inject declares exactly the non-seed modules the bundle require
   )
   assert.deepEqual([...declared].sort(), [...required].sort())
   assert.match(pkg.peerDependencies.react, /^\^18/)
-  assert.match(pkg.peerDependencies['@deepseek-ai/dsh-client-ui-slots'], /0\.2\.3-alpha\.3/)
+  assert.match(pkg.peerDependencies['@deepseek-ai/dsh-client-ui-slots'], /^>=0\.3\.0/)
+})
+
+test('the command palette is a shortcut seat, not a second store', () => {
+  // One entry point replaces a bespoke widget per duplicate action, so the
+  // palette must route to host actions and keep no durable state of its own:
+  // disabling the plugin has to leave nothing behind but the documented keys.
+  assert.match(code, /metaKey \|\| event\.ctrlKey/)
+  assert.match(code, /removeEventListener\('keydown'/)
+  assert.match(code, /function CommandPalette\(/)
+  assert.match(code, /id: 'paletteOpen'/)
+  // The palette folds the host content index in: same search the sidebar uses,
+  // debounced, cancelled on close, and keyed by the host session id so a content
+  // hit never duplicates the local row for the same session.
+  assert.match(code, /onSearch/)
+  assert.match(code, /cancelled = true; window\.clearTimeout\(timer\)/)
+  assert.match(code, /session:\$\{item\.sessionId\}/)
+  // Ordering is a host call as well.
+  assert.match(code, /pinnedNow \? unpinSession\(currentId\) : pinSession\(currentId\)/)
+  const keys = [...new Set([...code.matchAll(/dsh-plugin:dsh-session-manager:[a-z-]+/g)].map(match => match[0]))].sort()
+  assert.deepEqual(keys, [
+    'dsh-plugin:dsh-session-manager:archived-workspaces',
+    'dsh-plugin:dsh-session-manager:folders',
+    'dsh-plugin:dsh-session-manager:resume-hint',
+    'dsh-plugin:dsh-session-manager:takeover',
+  ])
+})
+
+test('bulk archive asks before it archives', () => {
+  // A clear-out action with no inline undo must ask first; the confirmed path is
+  // the only one that reaches the host.
+  assert.match(code, /bulkConfirm/)
+  assert.match(code, /onClick: \(\) => setBulkConfirm\(\[\.\.\.bulk\.selected\]\)/)
+  assert.match(code, /dsm-confirm-danger/)
+  assert.match(code, /const ids = bulkConfirm \?\? \[\]/)
+  assert.match(code, /archiveMany\(ids\)/)
+})
+
+test('search lives in the palette, not in the header', () => {
+  // The palette is a compact list: rows keep their height (no shrink-collapse)
+  // and commands are separated from sessions by a section heading.
+  assert.match(code, /\.dsm-palette-item\{[^}]*flex:none/)
+  assert.match(code, /\.dsm-palette-section\{/)
+  assert.match(code, /item\.kind === 'session' \? t\('palette\.sessions'\)/)
+  assert.match(code, /'data-palette-kind': item\.kind/)
+  // Level filtering left the palette for the view menu, where a checkbox row can
+  // stay open across several picks.
+  assert.match(code, /'data-level': level/)
+  // The strip is the only level filter seat: the menu and the palette must not
+  // grow a second copy of the same four rows.
+  assert.doesNotMatch(code, /id: `level:\$\{level\}`/)
+  assert.doesNotMatch(code, /cmd:level:/)
+  // One input, one lifecycle: the header keeps a permanent seat that opens the
+  // palette instead of a second box with its own open state and debounce.
+  assert.doesNotMatch(code, /dsm-search-input/)
+  assert.doesNotMatch(code, /setSearchOpen/)
+  assert.match(code, /onClick: \(\) => setPaletteOpen\(true\)/)
+  // The palette still reaches the host content index.
+  assert.match(code, /onSearch: \(term\) => Promise\.resolve\(searchSessions\(term\)\)/)
+})
+
+test('the attention filter projects over the tree instead of replacing it', () => {
+  // Filters are a mode, so the mode is always visible: a chip strip under the
+  // title, not just rows inside the view menu.
+  assert.match(code, /\.dsm-filters\{[^}]*overflow-x:auto/)
+  assert.match(code, /\.dsm-chip\[data-active='true'\]\{[^}]*background:var\(--dsw-alias-state-business-primary\)/)
+  assert.match(code, /className: 'dsm-chip'/)
+  assert.match(code, /dsm-chip-clear/)
+  // It renders only in the wide region: the narrow rail returns before it.
+  assert.ok(code.indexOf("className: 'dsm-filters'") > code.indexOf('if (!wide)'))
+  // Grouping is a presentation choice over the same filtered tree, so “by
+  // priority” regroups rather than replacing the list.
+  assert.match(code, /const \[groupBy, setGroupBy\] = useState\('workspace'\)/)
+  assert.match(code, /const displayTree = useMemo/)
+  assert.match(code, /if \(groupBy !== 'priority'\) return filteredTree/)
+  // The structure stays visible: only rows that fail the filter, and groups they
+  // empty out, drop away. Review-later and auto-archive were removed in 0.6.0,
+  // so neither may keep a store key. The priority filter uses the same projection.
+  assert.match(code, /const filteredTree = useMemo/)
+  assert.match(code, /if \(attentionOnly && !needsAttentionSet\.has\(id\)\) return false/)
+  assert.match(code, /if \(priorityFilter\.size > 0\)/)
+  assert.match(code, /const \[priorityFilter, setPriorityFilter\] = useState/)
+  assert.match(code, /onClick: \(\) => setAttentionOnly\(value => !value\)/)
+  assert.doesNotMatch(code, /dsh-plugin:dsh-session-manager:review-later/)
+  assert.doesNotMatch(code, /dsh-plugin:dsh-session-manager:auto-archive/)
 })
 
 test('every required cordis service is actually used by the plugin', () => {
@@ -201,17 +285,16 @@ test('row typography and metrics match the shipped browsing rows', () => {
   assert.equal(/#[0-9a-fA-F]{6}/.test(code.slice(code.indexOf('const css = `'), code.indexOf('`\n\n/**'))), false)
 })
 
-test('the priority view ships its own controls', () => {
-  // The bulk bar, the row checkbox and the view toggle are part of the bundle's
-  // stylesheet, so a host build without them cannot half-render the view.
+test('priority is a filter plus a bulk action, not a separate view', () => {
+  // The bulk bar, the row checkbox and the level buttons are the only seats the
+  // level system needs now: the list itself is never replaced.
   assert.match(code, /\.dsm-bulk\{[^}]*position:sticky/)
   assert.match(code, /\.dsm-bulk-action\{[^}]*cursor:pointer/)
   assert.match(code, /\.dsm-select-box\{/)
-  // The view's entry point is a decorated "P", not a shipped glyph: it has to
-  // say "priority levels" at a glance.
-  assert.match(code, /className: 'dsm-pbadge'/)
-  assert.match(code, /\.dsm-pbadge\{[^}]*font-weight:700/)
-  assert.match(code, /'aria-pressed': String\(priorityView\)/)
+  assert.match(code, /PRIORITY\.map\(level => h\('button'/)
+  assert.match(code, /setPriorities\(\[\.\.\.bulk\.selected\], level\)/)
+  assert.match(code, /'data-level': level/)
+  assert.doesNotMatch(code, /className: 'dsm-pbadge'/)
 })
 
 test('every affordance is a shipped icon, not a text glyph', () => {
@@ -239,7 +322,9 @@ test('permanent header affordances are not hidden behind the row hover seat', ()
   assert.match(code, /\.dsm-row:hover \.dsm-action/)
   assert.equal(/className: 'dsm-head-action'/.test(code), true)
   assert.match(code, /className: 'dsm-head-action',\s*\n\s*title: t\('action\.addWorkspace'\)/)
-  assert.match(code, /className: 'dsm-head-action',\s*\n\s*title: t\('search\.placeholder'\)/)
+  // Search is a palette seat now; the header keeps a permanent affordance for it
+  // instead of an input that only exists while open.
+  assert.match(code, /className: 'dsm-head-action',\s*\n\s*title: t\('palette\.open'\)/)
 })
 
 test('ordering goes through the durable host API from both drag and keyboard', () => {
@@ -370,16 +455,13 @@ test('the folder renderer is wired into the row dependency table and the declara
   assert.equal(pkg.dsh.client.inject.length, 0)
 })
 
-test('the first folder is creatable from the workspace header, not only a session menu', () => {
-  assert.match(code, /className: 'dsm-workspace-action dsm-workspace-folder'/)
-  assert.match(code, /onNewFolder/)
-  assert.match(code, /\.dsm-workspace-folder\{position:relative;opacity:1\}/)
-  // The plus is a real icon, not a CSS text glyph.
-  assert.match(code, /dsm-folder-plus/)
-  assert.match(code, /className: 'dsm-folder-plus'/)
-  // The tree has no chip strip, so the header seat stays after the first folder.
-  assert.match(code, /onNewFolder: group\.workspaceId === undefined \|\| folderReadonly/)
-  assert.match(code, /openCreateFolder\(group\.workspaceId\)/)
+test('the first folder is creatable from the workspace menu, not only a session menu', () => {
+  // The row keeps two seats, so folder creation moved into the workspace menu.
+  assert.equal(code.includes('dsm-workspace-folder'), false)
+  assert.equal(code.includes('dsm-folder-plus'), false)
+  assert.match(code, /folderLabel: t\('folders\.new'\)/)
+  assert.match(code, /onNewFolder: folderReadonly \? undefined : \(\) => openCreateFolder\(group\.workspaceId\)/)
+  assert.match(code, /if \(onNewFolder !== undefined\) items\.push\(\{ id: 'folder', label: folderLabel \}\)/)
 })
 
 test('folder tree headers stay light and there is no duplicate chip row', () => {
@@ -429,35 +511,33 @@ test('bulk selection is scoped to one workspace and files in one write', () => {
   assert.match(code, /folderActions\.assignMany\(workspaceId, ids, folderId === FOLDER_UNFILED \? null : folderId/)
   assert.match(code, /'bulk\.moveTo'/)
   assert.match(code, /'bulk\.scope'/)
-  // The bar is a tree-view mode: search, attention and the priority view own
-  // their own selections and must not stack a second bar.
-  assert.match(code, /bulk !== null && !searching && !priorityView \? h\('div', \{ className: 'dsm-bulk' \}/)
+  // The bar is a tree-view mode: the attention and priority views own their own
+  // selections and must not stack a second bar.
+  assert.match(code, /bulk !== null \? h\('div', \{ className: 'dsm-bulk' \}/)
 })
 
-test('the select mode can be switched off from the same seat', () => {
+test('selection mode is entered and left from the same workspace menu entry', () => {
   assert.match(code, /bulk !== null && bulk\.workspaceId === group\.workspaceId \? leaveBulk\(\) : startBulk\(group\.workspaceId\)/)
-  assert.match(code, /'aria-pressed': String\(selectActive\)/)
-  assert.match(code, /selectActive \? 'true' : undefined/)
-  // The seat stays visible while the mode is on: a hover-only exit is a trap.
-  assert.match(code, /\.dsm-workspace-action\[data-active='true'\]\{opacity:1/)
-  // At rest it keeps 55% opacity, which only works when the rule is declared
-  // after the base action rule that dims every seat to 0.
-  const baseAt = code.indexOf('.dsm-workspace-action{display:inline-flex')
-  const restAt = code.indexOf('.dsm-workspace-select{opacity:.55}')
-  assert.ok(baseAt > 0 && restAt > baseAt, 'the select seat must out-cascade the dimmed base rule')
+  assert.match(code, /if \(onSelectMode !== undefined\) items\.push\(\{ id: 'select', label: selectLabel \}\)/)
+  // A menu that turns the mode on has to show that it is on.
+  assert.match(code, /selectedIds: selectActive === true \? \['select'\] : \[\]/)
 })
 
-test('the mode toggle never takes the row-end seat the host keeps for new session', () => {
-  // The host's own workspace row ends with "new session"; a mode switch parked
-  // in that seat is read as the create button and swallows the click. The
-  // toggle renders before the create seat, and the two are 8px apart.
-  const selectAt = code.indexOf("'dsm-workspace-action dsm-workspace-select'")
-  const startAt = code.indexOf("'dsm-workspace-action dsm-workspace-start'")
-  assert.ok(selectAt > 0, 'the select toggle must still render its own seat')
-  assert.ok(startAt > selectAt, 'new session must stay rightmost in the workspace row')
-  // New session is the row's primary action: it keeps the last seat lit at rest
-  // rather than appearing only when the row is hovered.
-  assert.match(code, /\.dsm-workspace-start\{margin-left:4px;opacity:1\}/)
+test('the workspace row keeps two lit seats: the menu and the create seat', () => {
+  // Each seat reserved 28px of name width even while its button was invisible at
+  // rest, which is what turned workspace names into ellipsis in a ~230px sidebar.
+  const rowAt = code.indexOf("h('div', { className: heading ? 'dsm-heading-row' : 'dsm-section-row' }")
+  assert.ok(rowAt > 0, 'the workspace row render must stay addressable')
+  const row = code.slice(rowAt, code.indexOf('expanded ? h(', rowAt))
+  assert.match(row, /menu \?\? null/)
+  assert.match(row, /dsm-workspace-action dsm-workspace-start/)
+  for (const seat of ['dsm-workspace-folder', 'dsm-workspace-archive', 'dsm-workspace-select']) {
+    assert.equal(row.includes(seat), false, seat)
+  }
+  // Both remaining seats are lit at rest: the menu carries every action, and new
+  // session is the row's primary one.
+  assert.match(code, /\.dsm-workspace-start\{margin-left:4px\}/)
+  assert.match(code, /\.dsm-workspace-menu\{opacity:\.55\}/)
 })
 
 test('a rejected rename shows the host reason instead of an inert dialog', () => {
