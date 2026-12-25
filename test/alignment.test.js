@@ -29,7 +29,10 @@ const code = readFileSync(new URL('../client/client.js', import.meta.url), 'utf8
  * compatibility note whenever the maintained baseline moves; the lane verifies
  * one release at a time by design.
  */
-const RELEASE = '0.3.0-rc.2'
+const RELEASE = process.env.DSH_RELEASE ?? '0.4.0-alpha.1'
+
+/** The host range the manifest and every DSH peer must carry. */
+const RANGE = '>=0.3.0-rc.1 <0.5.0-0'
 
 const skip = source === undefined
   ? 'set DSH_SOURCE=<dsh checkout> to run the exact-source alignment lane'
@@ -129,7 +132,7 @@ function inRange(version, lower, upper) {
 test('the claimed DSH release is the checkout under test', { skip }, () => {
   // The declared range must *cover* the release we verified against.
   const range = pkg.peerDependencies['@deepseek-ai/dsh-client-ui-slots']
-  assert.match(range, /^>=0\.3\.0-rc\.1 <0\.4\.0-0$/)
+  assert.equal(range, RANGE)
   const slots = workspacePackages().get('@deepseek-ai/dsh-client-ui-slots')
   assert.ok(slots, 'the checkout must contain the slots package')
   assert.equal(slots.manifest.version, RELEASE)
@@ -158,7 +161,7 @@ test('every peer range accepts the checkout it claims to support', { skip }, () 
       continue
     }
     assert.equal(found.manifest.version, RELEASE, `${name} version moved`)
-    assert.equal(range, '>=0.3.0-rc.1 <0.4.0-0', `${name} range changed`)
+    assert.equal(range, RANGE, `${name} range changed`)
   }
 })
 
@@ -333,6 +336,17 @@ test('the locale registration shape we use is the documented one', { skip }, () 
   assert.match(code, /locale: NS/)
 })
 
+test('the desktopFiles Remote we use for reveal is still published', { skip }, () => {
+  // DSH 0.4.0 removed the Session Remote's openWorkspacePath/canOpenWorkspacePath;
+  // desktopFiles is the maintained path opener on both supported host lines.
+  const desktop = read('packages/api/workspace-files/src/desktop-files.ts')
+  assert.match(desktop, /@Remote\s+canOpen\(\): boolean/)
+  assert.match(desktop, /@Remote\s+async open\(/)
+  assert.match(code, /ctx\.inject\(\['remote', 'remote:desktopFiles'\]/)
+  assert.match(code, /desktopFiles\.canOpen\(\)/)
+  assert.match(code, /desktopFiles\.open\(\{ path, action: 'reveal' \}\)/)
+})
+
 test('the folder design host assumptions still hold', { skip }, () => {
   const menu = read('packages/client/ui-primitives/src/client/Menu.tsx')
   assert.match(menu, /submenu\?: readonly MenuEntry\[\]/)
@@ -376,5 +390,5 @@ test('the peer range covers the checkout and excludes the next minor prerelease'
   const [, lower, upper] = bounds
   assert.equal(inRange(RELEASE, lower, upper), true, `${RELEASE} must satisfy ${range}`)
   assert.equal(inRange('0.3.0-alpha.0', lower, upper), false, 'a prerelease below the baseline must stay out')
-  assert.equal(inRange('0.4.0-alpha.0', lower, upper), false, 'the next minor prerelease must stay out')
+  assert.equal(inRange('0.5.0-alpha.0', lower, upper), false, 'the next minor prerelease must stay out')
 })

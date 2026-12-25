@@ -75,25 +75,35 @@ session order are always read from and written through host services. See
 - **Session search** (local title/workspace match merged with the host message index), paging
   ("show N more / collapse", attention rows always visible), view options (manual/recent order,
   hide/show/archived-only), add-workspace (`uiWorkspace.pickDirectory` + `workspaces.create`),
-  pin/unpin, rename, fork, archive/unarchive, copy session ID / working directory / workspace path,
-  plus Show in Finder (or the platform file manager) when the host reports a desktop reveal capability.
+  pin/unpin, rename, fork, archive/unarchive, copy session ID (a top-level item since 0.6.2),
+  and a More actions submenu with move up/down, copy working directory, copy workspace path, and
+  Show in Finder (or the platform file manager) when the host reports a desktop reveal capability.
 - All icons come from the official `dsh-client-ui-primitives` set; typography follows the shipped
   session rows (32px rows, 14px/20px titles, 10px/16px time).
 
 ## Compatibility
 
-Verified against **`dsh-v0.2.2-rc.1`**. While enabled, the official browsing cell is shadowed, so the five
-child slots it declares (session menu items, row hover buttons, the schedule mark/hover seats and
-the inline directory flow) do not render; they return as soon as the plugin is disabled. The inline
-flow's capability is preserved through the `uiWorkspace.pickDirectory` service call. See the
-Chinese README for the full table.
+Verified against **`dsh-v0.4.0-alpha.1`**, with the **`dsh-v0.3.0-rc.2`** baseline kept green: the
+exact-source alignment lane passes 16/16 on each line. `engines.dsh` and every
+`@deepseek-ai/dsh-*` peer range are `>=0.3.0-rc.1 <0.5.0-0`. DSH 0.4.0 no longer seeds
+`dsh-client-ui-primitives` in the web shell, so `dsh.client.inject` declares it as an arrival edge;
+the removed `remote.session.openWorkspacePath` / `canOpenWorkspacePath` calls were replaced by
+`remote.desktopFiles.canOpen()` / `open({ path, action: 'reveal' })` with the `remote:desktopFiles`
+service key. `WorkspaceView.path` still names the default environment's main directory.
+
+While enabled, the official browsing cell is shadowed, so the five child slots it declares (session
+menu items, row hover buttons, the schedule mark/hover seats and the inline directory flow) do not
+render; they return as soon as the plugin is disabled. The inline flow's capability is preserved
+through the `uiWorkspace.pickDirectory` service call. See the Chinese README for the full table.
 
 ## Prerequisites
 
 - DSH desktop on macOS.
 - Node.js >= 20 (for tests).
-- The alignment lane (`npm run verify:align`) needs a DSH source checkout (default
-  `~/deepseek-harness-0.3.0-rc.2`); without `DSH_SOURCE` it reports itself skipped instead of passing.
+- The alignment lane (`npm run verify:align`) needs the 0.4.0-alpha.1 DSH source (default
+  `~/deepseek-harness-0.4.0-alpha.1`, a source snapshot extracted from the installed build on this
+  machine); without `DSH_SOURCE` it reports itself skipped instead of passing. Set `DSH_RELEASE` to
+  check another release, e.g. `DSH_SOURCE=~/deepseek-harness-0.3.0-rc.2 DSH_RELEASE=0.3.0-rc.2`.
 
 ## Install
 
@@ -112,7 +122,7 @@ remaining verification gaps are in [`docs/ACCEPTANCE-0.2.0.md`](docs/ACCEPTANCE-
 
 ```bash
 npm run build         # regenerate client/client.js from src/client/{core,body}.js
-npm test              # 217 lanes: core, contract, bundle static assertions, a11y
+npm test              # 218 lanes: core, contract, bundle static assertions, a11y
 npm run verify        # build + node --check + npm test + plugin-contract check
 DSH_SOURCE=<dsh-checkout> npm run verify:align   # slot / Menu / StateDot / icons / host APIs
 ```

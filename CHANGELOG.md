@@ -1,5 +1,33 @@
 # Changelog
 
+## 0.7.0 - 2026-12-25
+
+### 适配 DSH 0.4.0-alpha.1
+
+- **宿主兼容范围**：`engines.dsh` 与全部 `@deepseek-ai/dsh-*` peer 范围放宽到
+  `>=0.3.0-rc.1 <0.5.0-0`，当前安装的 `@deepseek-ai/dsh@0.4.0-alpha.1` 不再以
+  `incompatible-version` 拒绝加载；`0.3.0-rc.2` 基线仍通过对齐核验。
+- **客户端模块到达边**：DSH 0.4.0 的 web shell 不再把 `@deepseek-ai/dsh-client-ui-primitives`
+  当种子模块；`dsh.client.inject` 显式声明它，避免插件 factory 求值前该模块尚未注册。
+- **桌面路径打开迁移**：移除已不存在的 `remote.session.canOpenWorkspacePath` /
+  `openWorkspacePath` 调用，改用 `remote.desktopFiles.canOpen()` /
+  `open({ path, action: 'reveal' })`；注入键改为 Cordis 关联服务写法 `remote:desktopFiles`。
+  「在 Finder 中打开 / 在文件管理器中显示」重新由宿主的桌面能力探测决定显隐。
+- **对齐核验**：`test/alignment.test.js` 默认基线改为 `0.4.0-alpha.1`，可用 `DSH_RELEASE`
+  指定其它版本，并新增 `desktopFiles` Remote 的契约断言；`npm run verify:align` 默认指向
+  `~/deepseek-harness-0.4.0-alpha.1` 源码快照。2026-12-25：0.4.0-alpha.1 与 0.3.0-rc.2
+  的对齐 lane 各 16/16 通过；`npm test` 218 tests / 202 pass / 16 skipped。
+
+## 0.6.2 - 2026-12-15
+
+### 变更
+
+- **行菜单重排**：把「复制 Session ID」从「更多操作」子菜单上提到一级菜单（位于「归档 / 取消归档」之后），
+  常用操作一步直达。「更多操作」只保留上移 / 下移、复制工作目录、复制工作区路径与
+  「在 Finder 中打开 / 在文件管理器中显示」。
+- 「更多操作」内部分隔线改为仅在存在路径复制或显示项时出现，避免出现末尾悬挂分隔线。
+- 菜单项 id 与分发不变（`copyId` 仍在原位置处理），契约测试同步；其余菜单（移到子目录、优先级标记）不变。
+
 ## 0.6.1 - 2026-12-15
 
 ### 修复（0.6.0 设计评审 P1）

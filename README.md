@@ -94,10 +94,11 @@ session ordering, and a layered status indicator.
   折叠箭头 / 更多），不使用文字符号，避免字重与基线跟外壳其余部分不一致。
 - 会话行折叠为单行标题 + 固定时间列；等待交互时时间列改为等待标签。
 - 统一提供置顶（置顶会话 / 取消置顶）、重命名、分叉、归档（归档会话 / 取消归档）、
-  上移 / 下移、复制 Session ID、复制工作目录、复制工作区路径；宿主支持打开桌面目录时，
-  菜单还会多一条「在 Finder 中打开 / 在文件管理器中显示」（走会话 Remote 的
-  `openWorkspacePath({ action: 'reveal' })`，不支持的宿主不显示该项）。
-  首屏只留每行要做的决定，排序与复制收进「更多操作」子菜单（0.6.0）。
+  复制 Session ID；「移到子目录」与「更多操作」各自为子菜单。更多操作里是上移 / 下移、
+  复制工作目录、复制工作区路径；宿主支持打开桌面目录时还会多一条
+  「在 Finder 中打开 / 在文件管理器中显示」（走 `remote.desktopFiles` 的
+  `open({ path, action: 'reveal' })`，不支持的宿主不显示该项）。
+  「复制 Session ID」使用频繁，放一级菜单（0.6.2 从「更多操作」上提）；排序与路径复制仍在子菜单。
 - 过滤器：标题下常驻一行胶囊（需要处理 / P1–P4，可叠加、右侧清除），当前筛选一眼可见；
   这是唯一的等级筛选入口（菜单与面板不再重复一份），视图菜单只保留归档三态等低频选项；
 - 视图选项：手动顺序 / 最近活跃、分组方式（按工作区 / 按优先级）、工作区归档、切回官方会话区；
@@ -122,11 +123,24 @@ DSH 客户端对"会话失败"没有权威信号：`SessionStatus` 只有 `runni
 
 ## 兼容性
 
-针对 DSH desktop 的 web client 开发与测试，已验证基线 **`dsh-v0.3.0-rc.2`**（`client-ui-slots` /
-`client-ui-sidebar` / `client-ui-workspace` / `client-ui-session-status` 的 `0.3.0-rc.2` 契约）。
-`engines.dsh` 与全部 `@deepseek-ai/dsh-*` peer 范围固定为 `>=0.3.0-rc.1 <0.4.0-0`：
+针对 DSH desktop 的 web client 开发与测试，当前基线是 **`dsh-v0.4.0-alpha.1`**（安装版
+`@deepseek-ai/dsh@0.4.0-alpha.1` 的 client 契约），并保留 **`dsh-v0.3.0-rc.2`** 基线的对齐验证：
+两条线的 `test/alignment.test.js` 各 16/16 通过。
+`engines.dsh` 与全部 `@deepseek-ai/dsh-*` peer 范围是 `>=0.3.0-rc.1 <0.5.0-0`：
 低于 0.3.0-rc.1 的宿主会拒绝加载本插件，避免旧 DSH 在升级插件后被新客户端契约影响；
-上限排除 0.4.0 的预发布。`test/alignment.test.js` 的 `RELEASE` 常量记录本基线，迁移时改这一处并同步本节；
+上限排除 0.5.0 的预发布。
+
+0.4.0-alpha.1 的宿主变化已在代码里对齐：
+- web shell 不再把 `dsh-client-ui-primitives` 当种子模块，`dsh.client.inject` 显式声明它作为到达边；
+- `remote.session.openWorkspacePath` / `canOpenWorkspacePath` 被移除，路径「在 Finder 中显示」改用
+  `remote.desktopFiles.canOpen()` / `open({ path, action: 'reveal' })`，注入键也改为
+  Cordis 的关联服务写法 `remote:desktopFiles`；
+- 工作区环境拆到 `environments` 后 `WorkspaceView.path` 仍表示默认环境主目录，工作区/归档投影无需迁移。
+
+`test/alignment.test.js` 的 `RELEASE` 默认 `0.4.0-alpha.1`，可用 `DSH_RELEASE` 指定其它版本。
+`npm run verify:align` 默认对 `~/deepseek-harness-0.4.0-alpha.1`（本机从安装版 ASAR 提取的源码快照，
+补入 npm 的 `@deepseek-ai/dsh-client-store@0.4.0-alpha.1`）运行；旧基线用
+`DSH_SOURCE=~/deepseek-harness-0.3.0-rc.2 DSH_RELEASE=0.3.0-rc.2 npm run verify:align`。
 该 lane 一次只校验一个版本。
 
 ## 与官方会话区的关系（0.2.3-alpha.2 已知取舍）
@@ -155,7 +169,7 @@ DSH 客户端对"会话失败"没有权威信号：`SessionStatus` 只有 `runni
 
 - macOS 上的 DSH desktop。
 - Node.js ≥ 20（跑测试用）。
-- 对齐核验（`npm run verify:align`）需要一个 DSH 源码 checkout（默认 `~/deepseek-harness-0.3.0-rc.2`）；
+- 对齐核验（`npm run verify:align`）需要 0.4.0-alpha.1 的 DSH 源码（默认 `~/deepseek-harness-0.4.0-alpha.1`，本机为安装版源码快照）；
   未提供 `DSH_SOURCE` 时该 lane 自跳过，不会伪装成通过。
 
 ## 范围与限制
@@ -175,14 +189,14 @@ DSH 客户端对"会话失败"没有权威信号：`SessionStatus` 只有 `runni
 
 从 npm 安装：`dsh plugin --profile <profile> add @pianner/dsh-session-manager`，并在 `dsh.profile.bundles` 中加入 `@pianner/dsh-session-manager`，重启 DSH。也可 clone 本仓库（或使用 `.tgz`）做本地开发安装。完整步骤见 [`docs/DEPLOY.md`](docs/DEPLOY.md)。
 
-本仓库源码版本是 **0.5.2**。发布清单见
+本仓库源码版本是 **0.7.0**。发布清单见
 [`docs/DEPLOY.md`](docs/DEPLOY.md)，验收记录见 [`docs/ACCEPTANCE-0.2.0.md`](docs/ACCEPTANCE-0.2.0.md)。
 
 ## 开发与验证
 
 ```bash
 npm run build         # 由 src/client/{core,body}.js 生成 client/client.js（单文件 client 入口）
-npm test              # 217 条 lane；未设 DSH_SOURCE 时 15 条 alignment 自跳过
+npm test              # 218 条 lane；未设 DSH_SOURCE 时 16 条 alignment 自跳过
 npm run verify        # build + node --check + npm test + 插件契约检查
 DSH_SOURCE=<dsh-checkout> npm run verify:align   # 对着宿主源码校验 slot / Menu / StateDot / 图标 / API
 ```
@@ -204,6 +218,7 @@ DSH_SOURCE=<dsh-checkout> npm run verify:align   # 对着宿主源码校验 slot
 - [`docs/DEPLOY.md`](docs/DEPLOY.md) — 安装 / 部署 / 卸载 / 发布
 - [`docs/ACCEPTANCE-0.1.7.md`](docs/ACCEPTANCE-0.1.7.md) — 0.1.7 验收记录与验证缺口
 - [`docs/ACCEPTANCE-0.2.0.md`](docs/ACCEPTANCE-0.2.0.md) — 0.2.0 验收记录与验证缺口
+- [`docs/ACCEPTANCE-0.7.0.md`](docs/ACCEPTANCE-0.7.0.md) — 0.7.0 适配 DSH 0.4.0-alpha.1 的验收记录与验证缺口
 - [`docs/DESIGN-0.2.0.md`](docs/DESIGN-0.2.0.md) — 0.2.0 虚拟子目录设计
 - [`docs/DESIGN-0.1.7.md`](docs/DESIGN-0.1.7.md) — 0.1.7 设计与调研
 - [`PLUGIN-CONTRACT.md`](PLUGIN-CONTRACT.md) — 本地 DSH 插件契约

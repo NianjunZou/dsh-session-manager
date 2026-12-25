@@ -246,7 +246,7 @@ function applyPlugin({ withJobs = true, configForms = undefined, remote = undefi
           slots: ctx.slots,
         })
       }
-      if (names.includes('remote.session') && remote !== undefined) {
+      if (names.includes('remote:desktopFiles') && remote !== undefined) {
         callback({
           get: name => (name === 'remote' ? remote : undefined),
           effect: (factory, label) => ctx.effect(factory, label),
@@ -1364,31 +1364,36 @@ test('the row menu exposes pin, rename, fork, archive, move and copy rows', () =
   const actions = menu => plain(menu.props.items
     .filter(item => item.id && item.type !== 'separator')
     .map(item => item.id))
+  // Copy Session ID is a top-level row: it is fetched far more often than the
+  // ordering/path helpers that remain in the 「更多操作」 submenu.
   assert.deepEqual(actions(rowMenu),
-    ['pin', 'rename', 'fork', 'archive', 'folder', 'more',
+    ['pin', 'rename', 'fork', 'archive', 'copyId', 'folder', 'more',
       'priority-label', 'priority:p1', 'priority:p2', 'priority:p3', 'priority:p4', 'priority:none'])
   assert.deepEqual(plain(rowMenu.props.items.filter(item => item.type === 'separator').map(item => item.id)),
     ['sep-folder', 'sep-more', 'sep-priority'])
-  // Ordering and copying fold into one seat instead of trailing the decisions.
+  const topCopy = rowMenu.props.items.find(item => item.id === 'copyId')
+  assert.equal(topCopy.type, undefined, 'copyId is a top-level action, not a submenu')
+  assert.equal(topCopy.submenu, undefined)
   const moreItems = rowMenu.props.items.find(item => item.id === 'more')
   assert.deepEqual(plain(moreItems.submenu.filter(item => item.type !== 'separator').map(item => item.id)),
-    ['moveUp', 'moveDown', 'copyId', 'copyCwd', 'copyWorkspacePath'])
+    ['moveUp', 'moveDown', 'copyCwd', 'copyWorkspacePath'])
+  assert.equal(moreItems.submenu.some(item => item.id === 'copyId'), false, 'copyId must not be hidden in more')
   // Copying the working directory is offered only when the host summary has one.
   const noCwd = menuOfRow(tree, 'w1-b')
   assert.deepEqual(actions(noCwd),
-    ['pin', 'rename', 'fork', 'archive', 'folder', 'more',
+    ['pin', 'rename', 'fork', 'archive', 'copyId', 'folder', 'more',
       'priority-label', 'priority:p1', 'priority:p2', 'priority:p3', 'priority:p4', 'priority:none'])
   assert.deepEqual(plain(menuOfRow(tree, 'w1-b').props.items.find(item => item.id === 'more')
     .submenu.filter(item => item.type !== 'separator').map(item => item.id)),
-  ['moveUp', 'moveDown', 'copyId', 'copyWorkspacePath'])
+  ['moveUp', 'moveDown', 'copyWorkspacePath'])
 })
 
 test('the row menu copies and reveals the workspace path when the host supports it', async () => {
   const requests = []
   const remote = {
-    session: {
-      canOpenWorkspacePath: async () => ({ ok: true, value: true }),
-      openWorkspacePath: async (request) => { requests.push(request); return { ok: true, value: { opened: true } } },
+    desktopFiles: {
+      canOpen: async () => ({ ok: true, value: true }),
+      open: async (request) => { requests.push(request); return { ok: true, value: { opened: true } } },
     },
   }
   const applied = applyPlugin({ remote })
@@ -1555,6 +1560,9 @@ test('copying reaches the clipboard service with the right value', () => {
   // No working directory, no copy action: beta has no `cwd` in the fixtures.
   const noCwd = menuOfRow(region.tree, 'w1-b')
   assert.equal(noCwd.props.items.some(item => item.id === 'copyCwd'), false)
+  // The top-level copy action works on its own, without opening 「更多操作」.
+  assert.equal(noCwd.props.items.some(item => item.id === 'copyId'), true)
+  assert.equal(noCwd.props.items.find(item => item.id === 'more').submenu.some(item => item.id === 'copyId'), false)
   // Copying goes straight to the clipboard, so the writes land there rather than
   // in the host call log.
   assert.deepEqual(applied.clipboardWrites, ['w1-a', '/tmp/w1'])

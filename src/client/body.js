@@ -1642,6 +1642,10 @@ function SessionRow({
       { id: 'rename', label: t('menu.rename') },
       { id: 'fork', label: t('menu.fork') },
       { id: archived ? 'unarchive' : 'archive', label: archived ? t('menu.unarchive') : t('menu.archive') },
+      // Copying the session id is used far more often than the other
+      // reference actions, so it sits at the top level instead of in the
+      // 「更多操作」 submenu. The id is unchanged so dispatchers/tests match.
+      { id: 'copyId', label: t('menu.copyId') },
     ]
     if (folderOptions !== undefined) {
       const check = h(IconCheckOutlineRegular, { size: 14 })
@@ -1674,18 +1678,20 @@ function SessionRow({
         { id: 'folder', label: t('folders.moveTo'), submenu },
       )
     }
-    // Ordering and copying are reference actions, not decisions: they fold into
-    // one seat so the menu leads with the choices a user makes per row. The ids
-    // are unchanged, so the dispatcher and every existing shortcut still match.
+    // Ordering and the remaining reference actions (paths, reveal) fold into
+    // one submenu so the top level stays short. The session id was promoted to
+    // the top level in 0.6.2 because it is copied frequently.
     const more = [
       { id: 'moveUp', label: t('menu.moveUp') },
       { id: 'moveDown', label: t('menu.moveDown') },
-      { type: 'separator', id: 'sep-copy' },
-      { id: 'copyId', label: t('menu.copyId') },
     ]
-    if (summary?.cwd) more.push({ id: 'copyCwd', label: t('menu.copyCwd') })
-    if (workspacePath) more.push({ id: 'copyWorkspacePath', label: t('menu.copyWorkspacePath') })
-    if (workspacePath && canReveal) more.push({ id: 'revealWorkspace', label: revealLabel })
+    const references = []
+    if (summary?.cwd) references.push({ id: 'copyCwd', label: t('menu.copyCwd') })
+    if (workspacePath) references.push({ id: 'copyWorkspacePath', label: t('menu.copyWorkspacePath') })
+    if (workspacePath && canReveal) references.push({ id: 'revealWorkspace', label: revealLabel })
+    // Only separate the ordering pair from the reference rows when at least
+    // one of those rows exists; otherwise the submenu would end in a divider.
+    if (references.length > 0) more.push({ type: 'separator', id: 'sep-copy' }, ...references)
     items.push(
       { type: 'separator', id: 'sep-more' },
       { id: 'more', label: t('menu.more'), submenu: more },
@@ -4609,8 +4615,8 @@ function apply(ctx) {
     }
   })()
 
-  // Native directory reveal through the Session Remote. Unavailable on a Host
-  // without a desktop, so the row menu simply omits the action there.
+  // Native directory reveal through the desktopFiles Remote. Unavailable on a
+  // Host without a desktop, so the row menu simply omits the action there.
   const nativeOpenSource = (() => {
     let snapshot = { available: false }
     const listeners = new Set()
@@ -4853,12 +4859,12 @@ function apply(ctx) {
         appearanceSource,
         nativeOpenSource,
         revealWorkspacePath: (path) => {
-          const session = ctx.get('remote')?.session
-          if (typeof session?.openWorkspacePath !== 'function') {
+          const desktopFiles = ctx.get('remote')?.desktopFiles
+          if (typeof desktopFiles?.open !== 'function') {
             noticeSource.set(hostT('notice.revealFailed'), 'warn')
             return
           }
-          Promise.resolve(session.openWorkspacePath({ path, action: 'reveal' })).then((result) => {
+          Promise.resolve(desktopFiles.open({ path, action: 'reveal' })).then((result) => {
             if (result?.ok !== false) return
             const message = result.error?.message || hostT('notice.revealFailed')
             noticeSource.set(`${hostT('notice.revealFailed')}：${message}`, 'warn')
@@ -4918,13 +4924,16 @@ function apply(ctx) {
     }))), 'dsh-session-manager: plugin configuration')
   })
 
-  // The Session Remote's desktop check gates the row menu's reveal action.
-  // Absent on a Host without a desktop, so the action is never shown there.
-  ctx.inject(['remote', 'remote.session'], (scoped) => {
-    const session = scoped.get('remote')?.session
-    if (typeof session?.canOpenWorkspacePath !== 'function') return
+  // The desktopFiles Remote's availability check gates the row menu's reveal
+  // action. Absent on a Host without a desktop, so the action is never shown
+  // there. DSH 0.4 removed the Session Remote's openWorkspacePath and
+  // canOpenWorkspacePath; desktopFiles is the maintained replacement (and is
+  // already published by the 0.3.0-rc.2 baseline).
+  ctx.inject(['remote', 'remote:desktopFiles'], (scoped) => {
+    const desktopFiles = scoped.get('remote')?.desktopFiles
+    if (typeof desktopFiles?.canOpen !== 'function') return
     let alive = true
-    Promise.resolve(session.canOpenWorkspacePath()).then((result) => {
+    Promise.resolve(desktopFiles.canOpen()).then((result) => {
       if (alive) nativeOpenSource.setAvailable(result?.ok === true && result.value === true)
     }).catch(() => { /* a failed probe reads as no desktop */ })
     scoped.effect(() => () => { alive = false; nativeOpenSource.setAvailable(false) }, 'dsh-session-manager: native open availability')

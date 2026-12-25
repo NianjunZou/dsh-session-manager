@@ -28,12 +28,13 @@ test('identity is one thing across package, client module id and bundle name', (
   assert.ok(patch.includes(`name: '@pianner/dsh-session-manager'`))
 })
 
-// Platform seeds the host shell provides; a bundle may `require` these without
-// any arrival edge. Source: deepseek-harness packages/client/web/src/platform.ts
+// Platform seeds the 0.4.0 host shell provides; a bundle may `require` these
+// without any arrival edge. Source: dsh-web-frontend's seed table (cordis, zod,
+// dsh-client-store) plus the React modules @deepseek-ai/dsh-client-ui-react
+// provides. ui-slots and ui-primitives are ordinary boot rows there, not seeds.
 const PLATFORM_SEEDS = new Set([
   'react', 'react/jsx-runtime', 'react-dom', 'react-dom/client', '@deepseek-ai/cordis', 'zod',
-  '@tanstack/react-virtual', '@deepseek-ai/dsh-client-store', '@deepseek-ai/dsh-client-ui-slots',
-  '@deepseek-ai/dsh-client-ui-primitives', '@deepseek-ai/dsh-client-ui-dockkit',
+  '@tanstack/react-virtual', '@deepseek-ai/dsh-client-store',
 ])
 
 test('plugin display metadata is bilingual and ships with the package', () => {
@@ -454,7 +455,9 @@ test('folder sections are not workspace drag groups and their header is not stic
 test('the folder renderer is wired into the row dependency table and the declaration stays minimal', () => {
   assert.match(code, /folderOptionsCache, handleAssignFolder,/)
   assert.match(code, /const inject = \['slots', 'sessions', 'workspaces', 'uiWorkspace', 'locale'\]/)
-  assert.equal(pkg.dsh.client.inject.length, 0)
+  // DSH 0.4.0 stopped seeding ui-primitives into the shell: the one non-seed
+  // module the bundle requires now needs its arrival edge, and nothing else.
+  assert.deepEqual(pkg.dsh.client.inject, ['@deepseek-ai/dsh-client-ui-primitives'])
 })
 
 test('the first folder is creatable from the workspace menu, not only a session menu', () => {
