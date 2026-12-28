@@ -4132,7 +4132,7 @@ function SessionManagerRegion(props) {
       onClose: () => setPaletteOpen(false),
       // The host content index is the same search the sidebar uses; the palette
       // only re-shapes its rows so a hit opens like any other item.
-      onSearch: (term) => Promise.resolve(searchSessions(term)).then(result => (result?.items ?? [])
+      onSearch: (term, signal) => Promise.resolve(searchSessions(term, signal)).then(result => (result?.items ?? [])
         .filter(item => visibleSessionIds.has(item.sessionId))
         .map(item => ({
           id: `session:${item.sessionId}`,
@@ -4258,12 +4258,13 @@ function CommandPalette({ open, items, onClose, onSearch, t }) {
     const search = searchRef.current
     if (!open || term === '' || typeof search !== 'function') { setContent([]); return undefined }
     let cancelled = false
+    const controller = typeof AbortController === 'function' ? new AbortController() : undefined
     const timer = window.setTimeout(() => {
-      Promise.resolve(search(term)).then((rows) => {
+      Promise.resolve(search(term, controller?.signal)).then((rows) => {
         if (!cancelled) setContent(Array.isArray(rows) ? rows : [])
       }).catch(() => { if (!cancelled) setContent([]) })
     }, 180)
-    return () => { cancelled = true; window.clearTimeout(timer) }
+    return () => { cancelled = true; controller?.abort(); window.clearTimeout(timer) }
   }, [open, query])
   const matched = useMemo(() => {
     const list = Array.isArray(items) ? items : []
@@ -4803,7 +4804,30 @@ function apply(ctx) {
         insertWorkspaceBefore: (workspaceId, beforeWorkspaceId) => invoke(
           () => ctx.workspaces.insertBefore(workspaceId, beforeWorkspaceId),
         ),
-        searchSessions: (query, signal) => Promise.resolve(ctx.sessions.search(query, signal)).then((result) => {
+        searchSessions: async (query, signal) => {
+          if (typeof ctx.sessions?.searchStream === 'function') {
+            const seen = new Map()
+            let hasMore = false
+            try {
+              for await (const frame of ctx.sessions.searchStream({ query, archived: 'include' }, signal)) {
+                if (signal?.aborted) break
+                if (frame?.type === 'matches' && Array.isArray(frame.items)) {
+                  for (const item of frame.items) {
+                    if (item?.sessionId !== undefined) seen.set(item.sessionId, item)
+                  }
+                } else if (frame?.type === 'done') {
+                  hasMore = frame.hasMore === true
+                }
+              }
+            } catch (error) {
+              const failure = new Error(error?.message || 'session search failed')
+              const code = error?.code ?? error?.rpcError?.code
+              if (code !== undefined) failure.code = code
+              throw failure
+            }
+            return { items: [...seen.values()], hasMore }
+          }
+          const result = await Promise.resolve(ctx.sessions.search(query, signal))
           if (result?.ok === false) {
             // Keep the host's code: the disabled-index check reads it, and a
             // message-only error would hide a rename of the wording.
@@ -4812,7 +4836,7 @@ function apply(ctx) {
             throw failure
           }
           return result.value
-        }),
+        },
         pickDirectory: () => ctx.uiWorkspace.pickDirectory(),
         createWorkspace: input => ctx.workspaces.create(input),
         reportFailure: report,

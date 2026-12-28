@@ -523,6 +523,60 @@ test('a refused content search keeps the host error code', async () => {
   await assert.rejects(applied.injected.searchSessions('alpha'), (error) => error.code === undefined && error.message === 'boom')
 })
 
+test('searchSessions consumes searchStream frames in DSH 0.4.0-alpha.2+ and preserves errors', async () => {
+  const { exports } = loadBundle()
+  const streamCalls = []
+  let registered = null
+  const ctx = {
+    effect(factory) { return factory() },
+    get: () => undefined,
+    inject() {},
+    locale: { register: () => () => {}, bind: () => key => key },
+    slots: {
+      inject(_name, cb) { return cb() },
+      register(options, Component) {
+        if (options.name === 'sidebar.workspaces') registered = { options, Component }
+        return () => {}
+      },
+    },
+    uiWorkspace: {},
+    workspaces: {
+      list: { getSnapshot: () => fixtures().workspaces, subscribe: () => () => {} },
+    },
+    sessions: {
+      async *searchStream(request, signal) {
+        streamCalls.push({ request, signal })
+        if (request.query === 'fail') {
+          const err = new Error('stream unavailable')
+          err.rpcError = { code: 'SESSION_QUERY_SEARCH_DISABLED' }
+          throw err
+        }
+        yield { type: 'matches', items: [{ sessionId: 'w1-a', snippet: 'first' }] }
+        yield { type: 'matches', items: [{ sessionId: 'w1-a', snippet: 'updated' }, { sessionId: 'w2-a', snippet: 'second' }] }
+        yield { type: 'done', hasMore: true, available: true, complete: true }
+      },
+    },
+  }
+  exports.apply(ctx)
+  const injected = registered.options.inject()
+  const controller = new AbortController()
+  const out = await injected.searchSessions('alpha', controller.signal)
+  assert.equal(streamCalls.length, 1)
+  assert.deepEqual(plain(streamCalls[0].request), { query: 'alpha', archived: 'include' })
+  assert.equal(streamCalls[0].signal, controller.signal)
+  assert.deepEqual(plain(out), {
+    items: [
+      { sessionId: 'w1-a', snippet: 'updated' },
+      { sessionId: 'w2-a', snippet: 'second' },
+    ],
+    hasMore: true,
+  })
+  await assert.rejects(
+    injected.searchSessions('fail', controller.signal),
+    (error) => error.code === 'SESSION_QUERY_SEARCH_DISABLED' && error.message === 'stream unavailable',
+  )
+})
+
 test('a workspace row reads like the shipped one: folder seat, chevron, path tooltip', () => {
   const applied = applyPlugin()
   const { tree } = renderRegion(applied)

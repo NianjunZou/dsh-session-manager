@@ -29,7 +29,7 @@ const code = readFileSync(new URL('../client/client.js', import.meta.url), 'utf8
  * compatibility note whenever the maintained baseline moves; the lane verifies
  * one release at a time by design.
  */
-const RELEASE = process.env.DSH_RELEASE ?? '0.4.0-alpha.1'
+const RELEASE = process.env.DSH_RELEASE ?? '0.4.0-rc.1'
 
 /** The host range the manifest and every DSH peer must carry. */
 const RANGE = '>=0.3.0-rc.1 <0.5.0-0'
@@ -216,13 +216,13 @@ test('every host service method we call exists with the arity we use', { skip },
   // shown instead of closing on a write the list never received.
   assert.match(controller, /rename\(workspaceId: WorkspaceId, title: string\): Promise<WorkspaceView>/)
   assert.match(code, /ctx\.workspaces\.rename\(workspaceId, title\)/)
-  // Search and paging read two published facts: the bounded host search and the
-  // result cap the browser must honour.
+  // Search and paging read two published facts: the bounded host search stream
+  // (0.4.0-alpha.2+ replaced unary `search`) and the result cap the browser must honour.
   const sessionService = read('packages/api/session-controller/src/client/sessions/service.ts')
-  assert.match(sessionService, /search\(\s*query: string,\s*signal: AbortSignal,?\s*\): Promise<RemoteResult<\{ items: SessionSearchResultItem\[\]; hasMore: boolean \}>>/)
+  assert.match(sessionService, /searchStream\(\s*request: SessionSearchStreamRequest,\s*signal: AbortSignal,?\s*\): AsyncIterable<SessionSearchFrame>/)
   assert.match(sessionService, /readonly searchResultLimit = SESSION_SEARCH_RESULT_LIMIT/)
-  const manager = read('packages/api/session-controller/src/client/sessions/manager.ts')
-  assert.match(manager, /export interface SessionSearchResultItem \{\s*sessionId: SessionId\s*snippet: string\s*\}/)
+  const sessionTypes = read('packages/api/session-controller/src/types.ts')
+  assert.match(sessionTypes, /export interface SessionSearchItem \{\s*sessionId: SessionId\s*(?:readonly )?snippet: string/)
   // The generation-scoped accessor is generic, hence `using<T>(`.
   const sessions = read('packages/api/session-controller/src/client/sessions/service.ts')
   assert.match(sessions, /async using<T>\(/)

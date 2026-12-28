@@ -81,7 +81,7 @@ test('the command palette is a shortcut seat, not a second store', () => {
   // debounced, cancelled on close, and keyed by the host session id so a content
   // hit never duplicates the local row for the same session.
   assert.match(code, /onSearch/)
-  assert.match(code, /cancelled = true; window\.clearTimeout\(timer\)/)
+  assert.match(code, /cancelled = true; controller\?\.abort\(\); window\.clearTimeout\(timer\)/)
   assert.match(code, /session:\$\{item\.sessionId\}/)
   // Ordering is a host call as well.
   assert.match(code, /pinnedNow \? unpinSession\(currentId\) : pinSession\(currentId\)/)
@@ -124,7 +124,7 @@ test('search lives in the palette, not in the header', () => {
   assert.doesNotMatch(code, /setSearchOpen/)
   assert.match(code, /onClick: \(\) => setPaletteOpen\(true\)/)
   // The palette still reaches the host content index.
-  assert.match(code, /onSearch: \(term\) => Promise\.resolve\(searchSessions\(term\)\)/)
+  assert.match(code, /onSearch: \(term, signal\) => Promise\.resolve\(searchSessions\(term, signal\)\)/)
 })
 
 test('the attention filter projects over the tree instead of replacing it', () => {

@@ -104,7 +104,7 @@ session ordering, and a layered status indicator.
 - 视图选项：手动顺序 / 最近活跃、分组方式（按工作区 / 按优先级）、工作区归档、切回官方会话区；
   归档三态（隐藏 / 显示 / 只看）与视图切换都在命令面板里，菜单不再重复一份。
 - **会话搜索（0.6.0 起只在命令面板）**：顶部输入框已移除，`⌘K` 面板里同时匹配标题与宿主消息
-  内容索引（`sessions.search`），内容命中带片段并与本地结果去重，按最近活跃排序。
+  内容索引（`sessions.searchStream`，对 `0.3.x` 自动回退 `sessions.search`），内容命中带片段并与本地结果去重，按最近活跃排序。
 - **会话分页**：每个区块默认显示 5 行，超出时提供「展开其余 N 个会话 / 收起」；
   有运行中、等待或未读状态的会话会自动抬升分页（前 50 行内），永不被折叠隐藏。
 
@@ -123,21 +123,22 @@ DSH 客户端对"会话失败"没有权威信号：`SessionStatus` 只有 `runni
 
 ## 兼容性
 
-针对 DSH desktop 的 web client 开发与测试，当前基线是 **`dsh-v0.4.0-alpha.1`**（安装版
-`@deepseek-ai/dsh@0.4.0-alpha.1` 的 client 契约），并保留 **`dsh-v0.3.0-rc.2`** 基线的对齐验证：
-两条线的 `test/alignment.test.js` 各 16/16 通过。
+针对 DSH desktop 的 web client 开发与测试，当前基线是 **`dsh-v0.4.0-rc.1`**（安装版
+`@deepseek-ai/dsh@0.4.0-rc.1` 的 client 契约），并保留 **`dsh-v0.3.0-rc.2`** 基线的对齐验证：
 `engines.dsh` 与全部 `@deepseek-ai/dsh-*` peer 范围是 `>=0.3.0-rc.1 <0.5.0-0`：
 低于 0.3.0-rc.1 的宿主会拒绝加载本插件，避免旧 DSH 在升级插件后被新客户端契约影响；
 上限排除 0.5.0 的预发布。
 
-0.4.0-alpha.1 的宿主变化已在代码里对齐：
+0.4.0-alpha.1 ～ 0.4.0-rc.1 的宿主变化已在代码里对齐：
 - web shell 不再把 `dsh-client-ui-primitives` 当种子模块，`dsh.client.inject` 显式声明它作为到达边；
 - `remote.session.openWorkspacePath` / `canOpenWorkspacePath` 被移除，路径「在 Finder 中显示」改用
   `remote.desktopFiles.canOpen()` / `open({ path, action: 'reveal' })`，注入键也改为
   Cordis 的关联服务写法 `remote:desktopFiles`；
+- `sessions.search()` 已由流式 `sessions.searchStream()` 取代（0.4.0-alpha.2 起），插件优先调用
+  `searchStream({ query, archived: 'include' }, signal)` 并对 `0.3.x` 保留 `sessions.search` 回退；
 - 工作区环境拆到 `environments` 后 `WorkspaceView.path` 仍表示默认环境主目录，工作区/归档投影无需迁移。
 
-`test/alignment.test.js` 的 `RELEASE` 默认 `0.4.0-alpha.1`，可用 `DSH_RELEASE` 指定其它版本。
+`test/alignment.test.js` 的 `RELEASE` 默认 `0.4.0-rc.1`，可用 `DSH_RELEASE` 指定其它版本。
 `npm run verify:align` 默认对 `~/deepseek-harness-0.4.0-alpha.1`（本机从安装版 ASAR 提取的源码快照，
 补入 npm 的 `@deepseek-ai/dsh-client-store@0.4.0-alpha.1`）运行；旧基线用
 `DSH_SOURCE=~/deepseek-harness-0.3.0-rc.2 DSH_RELEASE=0.3.0-rc.2 npm run verify:align`。
@@ -189,7 +190,7 @@ DSH 客户端对"会话失败"没有权威信号：`SessionStatus` 只有 `runni
 
 从 npm 安装：`dsh plugin --profile <profile> add @pianner/dsh-session-manager`，并在 `dsh.profile.bundles` 中加入 `@pianner/dsh-session-manager`，重启 DSH。也可 clone 本仓库（或使用 `.tgz`）做本地开发安装。完整步骤见 [`docs/DEPLOY.md`](docs/DEPLOY.md)。
 
-本仓库源码版本是 **0.7.0**。发布清单见
+本仓库源码版本是 **0.7.1**。发布清单见
 [`docs/DEPLOY.md`](docs/DEPLOY.md)，验收记录见 [`docs/ACCEPTANCE-0.2.0.md`](docs/ACCEPTANCE-0.2.0.md)。
 
 ## 开发与验证

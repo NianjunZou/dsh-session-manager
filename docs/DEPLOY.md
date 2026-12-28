@@ -2,7 +2,7 @@
 
 ## 受支持范围
 
-- macOS DSH desktop profile，目标版本线 `dsh-v0.4.0-alpha.1`（同时保留 `dsh-v0.3.0-rc.2` 的对齐验证）。
+- macOS DSH desktop profile，目标版本线 `dsh-v0.4.0-rc.1`（同时保留 `dsh-v0.3.0-rc.2` 的对齐验证）。
 - 仅修改 profile 配置与本地插件软链接，不修改 DSH/Harness 源码或 ASAR。
 
 ## 从源码安装时先构建

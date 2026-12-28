@@ -83,13 +83,13 @@ session order are always read from and written through host services. See
 
 ## Compatibility
 
-Verified against **`dsh-v0.4.0-alpha.1`**, with the **`dsh-v0.3.0-rc.2`** baseline kept green: the
-exact-source alignment lane passes 16/16 on each line. `engines.dsh` and every
-`@deepseek-ai/dsh-*` peer range are `>=0.3.0-rc.1 <0.5.0-0`. DSH 0.4.0 no longer seeds
+Verified against **`dsh-v0.4.0-rc.1`**, with the **`dsh-v0.3.0-rc.2`** baseline still supported:
+`engines.dsh` and every `@deepseek-ai/dsh-*` peer range are `>=0.3.0-rc.1 <0.5.0-0`. DSH 0.4.0 no longer seeds
 `dsh-client-ui-primitives` in the web shell, so `dsh.client.inject` declares it as an arrival edge;
 the removed `remote.session.openWorkspacePath` / `canOpenWorkspacePath` calls were replaced by
 `remote.desktopFiles.canOpen()` / `open({ path, action: 'reveal' })` with the `remote:desktopFiles`
-service key. `WorkspaceView.path` still names the default environment's main directory.
+service key; and the removed `sessions.search()` call was migrated to streaming `sessions.searchStream()`
+with a `0.3.x` fallback. `WorkspaceView.path` still names the default environment's main directory.
 
 While enabled, the official browsing cell is shadowed, so the five child slots it declares (session
 menu items, row hover buttons, the schedule mark/hover seats and the inline directory flow) do not

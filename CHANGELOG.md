@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.7.1 - 2026-12-28
+
+### 适配 DSH 0.4.0-rc.1
+
+- **会话内容搜索迁移到流式接口**：DSH `0.4.0-alpha.2` 起移除 `ctx.sessions.search(query, signal)`，
+  改为流式 `ctx.sessions.searchStream({ query, archived: 'include' }, signal)`。
+  [body.js](src/client/body.js) 现消费 `matches` / `done` 帧并按 `sessionId` 去重、读取
+  `hasMore` 与透传 `.code` / `.rpcError.code` 错误码，同时保留 `ctx.sessions.search` 作为 `0.3.x` 回退。
+- **命令面板搜索取消收敛**：`CommandPalette` 为每次内容搜索创建受生命周期管理的
+  `AbortController`，关闭面板、清空查询或新查询触发时立即中止前序搜索流。
+- **对齐与契约测试更新**：`test/alignment.test.js` 默认基线更新为 `0.4.0-rc.1` 并校验
+  `sessions.searchStream`；`test/contract.test.js` 补充 `searchStream` 聚合、去重、报错与回退用例；
+  `test/plugin.test.js` 同步静态契约检查。
+
 ## 0.7.0 - 2026-12-25
 
 ### 适配 DSH 0.4.0-alpha.1
