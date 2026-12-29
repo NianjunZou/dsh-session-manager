@@ -53,6 +53,13 @@ import {
   workspaceLabelOf,
   workspacePaths,
   workspaceOfSession,
+  UI_STATE_SCHEMA_VERSION,
+  UI_STATE_MAX_PAGE,
+  UI_STATE_INIT,
+  isSafeUiKey,
+  readUiState,
+  patchUiState,
+  pruneUiState,
   buildChildren,
   modelSelectionOf,
   modelText,
@@ -1264,6 +1271,81 @@ test('workspacePaths maps each listed session to its workspace directory', () =>
   assert.equal(paths.get('c'), '/tmp/beta')
   assert.equal(paths.has('d'), false)
   assert.equal(workspacePaths(undefined).size, 0)
+})
+
+test('isSafeUiKey allows empty ungrouped key while blocking prototype-pollution keys', () => {
+  assert.equal(isSafeUiKey(''), true)
+  assert.equal(isSafeUiKey('w1'), true)
+  assert.equal(isSafeUiKey('__proto__'), false)
+  assert.equal(isSafeUiKey('constructor'), false)
+  assert.equal(isSafeUiKey('prototype'), false)
+  assert.equal(isSafeUiKey(null), false)
+  assert.equal(isSafeUiKey(123), false)
+})
+
+test('readUiState classifies empty, valid, legacy priority, newer readonly, and corrupt snapshots', () => {
+  assert.deepEqual(readUiState(undefined), { mode: 'empty', state: UI_STATE_INIT })
+  assert.deepEqual(readUiState(null), { mode: 'empty', state: UI_STATE_INIT })
+  assert.deepEqual(readUiState('bad'), { mode: 'fallback', reason: 'unrecognized', state: UI_STATE_INIT })
+  assert.deepEqual(readUiState({ v: 99 }), { mode: 'readonly', reason: 'newer', state: UI_STATE_INIT })
+  assert.deepEqual(readUiState({ v: 0 }), { mode: 'fallback', reason: 'unrecognized', state: UI_STATE_INIT })
+
+  const parsed = readUiState({
+    v: UI_STATE_SCHEMA_VERSION,
+    pinnedCollapsed: true,
+    projectsCollapsed: false,
+    collapsed: { '': true, w1: true, w2: false, __proto__: true },
+    folderCollapsed: { 'w1:u': true, 'w1:f:f-1': false },
+    pages: { '': 10, w1: UI_STATE_MAX_PAGE, w2: Number.MAX_SAFE_INTEGER, w3: 9999, w4: -1 },
+    orderBy: 'updated',
+    archivedFilter: 'only',
+    groupBy: 'priority',
+    priorityFilter: ['red', 'p3', 'p3', 'invalid'],
+  })
+  assert.equal(parsed.mode, 'ok')
+  assert.deepEqual(plainAppearance(parsed.state), {
+    v: UI_STATE_SCHEMA_VERSION,
+    pinnedCollapsed: true,
+    projectsCollapsed: false,
+    collapsed: { '': true, w1: true },
+    folderCollapsed: { 'w1:u': true },
+    pages: { '': 10, w1: UI_STATE_MAX_PAGE, w2: Number.MAX_SAFE_INTEGER },
+    orderBy: 'updated',
+    archivedFilter: 'only',
+    groupBy: 'priority',
+    priorityFilter: ['p1', 'p3'],
+  })
+})
+
+test('patchUiState updates immutably and keeps reference equality on no-ops', () => {
+  const s1 = patchUiState(UI_STATE_INIT, {
+    collapsed: { w1: true, w2: false },
+    orderBy: 'updated',
+  })
+  assert.notEqual(s1, UI_STATE_INIT)
+  assert.deepEqual(plainAppearance(s1.collapsed), { w1: true })
+  assert.equal(s1.orderBy, 'updated')
+
+  const noop = patchUiState(s1, { orderBy: 'updated', collapsed: { w1: true, w2: false } })
+  assert.equal(noop, s1)
+
+  const backToInit = patchUiState(s1, { collapsed: {}, orderBy: 'manual' })
+  assert.equal(backToInit, UI_STATE_INIT)
+})
+
+test('pruneUiState drops stale workspace, folder, and page keys while retaining valid ungrouped and level keys', () => {
+  const initial = patchUiState(UI_STATE_INIT, {
+    collapsed: { '': true, w1: true, gone: true, 'level:p1': true },
+    folderCollapsed: { 'w1:u': true, 'gone:f:f-1': true },
+    pages: { '': 10, 'w1:u': 8, gone: 12, 'gone:u': 5 },
+  })
+  const pruned = pruneUiState(initial, ['w1', ''], ['w1:u'])
+  assert.notEqual(pruned, initial)
+  assert.deepEqual(plainAppearance(pruned.collapsed), { '': true, w1: true, 'level:p1': true })
+  assert.deepEqual(plainAppearance(pruned.folderCollapsed), { 'w1:u': true })
+  assert.deepEqual(plainAppearance(pruned.pages), { '': 10, 'w1:u': 8 })
+
+  assert.equal(pruneUiState(pruned, ['w1', ''], ['w1:u']), pruned)
 })
 
 /** Strip the prototype so assertions compare own plain values only. */

@@ -1867,3 +1867,204 @@ export function workspaceLabelOf(cwd) {
   const parts = cwd.split(/[\\/]+/).filter(part => part !== '')
   return parts.length === 0 ? cwd : parts[parts.length - 1]
 }
+
+/* ------------------------------------------------------------------ *
+ * Persisted UI state
+ *
+ * Collapse, paging and view preferences persist across reloads through the
+ * plugin's versioned store (`dsh-plugin:dsh-session-manager:ui-state`), never
+ * transient controls (bulk selection, palette, drag, rename dialogs).
+ * ------------------------------------------------------------------ */
+
+/** Current persisted UI-state schema version. */
+export const UI_STATE_SCHEMA_VERSION = 1
+/** Highest bounded per-block page size accepted from storage. */
+export const UI_STATE_MAX_PAGE = 500
+
+const UI_PRIORITY_LEVELS = Object.freeze(['p1', 'p2', 'p3', 'p4'])
+const UI_PRIORITY_LEGACY = Object.freeze({ red: 'p1', amber: 'p2', green: 'p3', blue: 'p4' })
+
+/** Immutable default UI state, also the fallback when storage is empty or unusable. */
+export const UI_STATE_INIT = Object.freeze({
+  v: UI_STATE_SCHEMA_VERSION,
+  pinnedCollapsed: false,
+  projectsCollapsed: false,
+  collapsed: Object.freeze({}),
+  folderCollapsed: Object.freeze({}),
+  pages: Object.freeze({}),
+  orderBy: 'manual',
+  archivedFilter: 'default',
+  groupBy: 'workspace',
+  priorityFilter: Object.freeze([]),
+})
+
+/**
+ * Whether a key read from UI state storage is safe as a plain-object property.
+ * Unlike {@link isSafeKey}, this allows `''` so the ungrouped workspace key
+ * persists its collapsed and page state.
+ * @param {unknown} key - candidate key.
+ * @returns {boolean} true when `key` is a safe string.
+ */
+export function isSafeUiKey(key) {
+  return typeof key === 'string' && !UNSAFE_KEYS.has(key)
+}
+
+function sanitizeUiCollapsedMap(raw) {
+  if (!isPlainObject(raw)) return {}
+  const out = {}
+  for (const [key, value] of Object.entries(raw)) {
+    if (isSafeUiKey(key) && value === true) out[key] = true
+  }
+  return out
+}
+
+function sanitizeUiPageMap(raw) {
+  if (!isPlainObject(raw)) return {}
+  const out = {}
+  for (const [key, value] of Object.entries(raw)) {
+    if (!isSafeUiKey(key) || !Number.isInteger(value) || value <= 0) continue
+    if (value === Number.MAX_SAFE_INTEGER || value <= UI_STATE_MAX_PAGE) out[key] = value
+  }
+  return out
+}
+
+function sanitizeUiPriorityFilter(raw) {
+  const source = Array.isArray(raw) || raw instanceof Set ? raw : []
+  const selected = new Set()
+  for (const entry of source) {
+    const normalized = UI_PRIORITY_LEGACY[entry] ?? entry
+    if (UI_PRIORITY_LEVELS.includes(normalized)) selected.add(normalized)
+  }
+  return UI_PRIORITY_LEVELS.filter(level => selected.has(level))
+}
+
+function equalUiMaps(a, b) {
+  const keysA = Object.keys(a)
+  const keysB = Object.keys(b)
+  if (keysA.length !== keysB.length) return false
+  for (const key of keysA) if (a[key] !== b[key]) return false
+  return true
+}
+
+function equalUiArrays(a, b) {
+  if (a.length !== b.length) return false
+  for (let index = 0; index < a.length; index += 1) if (a[index] !== b[index]) return false
+  return true
+}
+
+function isSameUiState(a, b) {
+  return a.v === b.v
+    && a.pinnedCollapsed === b.pinnedCollapsed
+    && a.projectsCollapsed === b.projectsCollapsed
+    && a.orderBy === b.orderBy
+    && a.archivedFilter === b.archivedFilter
+    && a.groupBy === b.groupBy
+    && equalUiMaps(a.collapsed, b.collapsed)
+    && equalUiMaps(a.folderCollapsed, b.folderCollapsed)
+    && equalUiMaps(a.pages, b.pages)
+    && equalUiArrays(a.priorityFilter, b.priorityFilter)
+}
+
+/**
+ * Classify and sanitize persisted UI state without mutating its input.
+ * A future schema is marked read-only so an older plugin never overwrites newer
+ * data; unrecognized or corrupt values degrade safely to {@link UI_STATE_INIT}.
+ *
+ * @param {unknown} raw - persisted store value.
+ * @returns {{ mode: 'empty'|'ok'|'readonly'|'fallback', reason?: 'newer'|'unrecognized', state: object }}
+ */
+export function readUiState(raw) {
+  if (raw === undefined || raw === null || raw === UI_STATE_INIT) {
+    return { mode: 'empty', state: UI_STATE_INIT }
+  }
+  if (!isPlainObject(raw)) {
+    return { mode: 'fallback', reason: 'unrecognized', state: UI_STATE_INIT }
+  }
+  if (raw.v !== UI_STATE_SCHEMA_VERSION) {
+    return Number.isInteger(raw.v) && raw.v > UI_STATE_SCHEMA_VERSION
+      ? { mode: 'readonly', reason: 'newer', state: UI_STATE_INIT }
+      : { mode: 'fallback', reason: 'unrecognized', state: UI_STATE_INIT }
+  }
+  const state = {
+    v: UI_STATE_SCHEMA_VERSION,
+    pinnedCollapsed: raw.pinnedCollapsed === true,
+    projectsCollapsed: raw.projectsCollapsed === true,
+    collapsed: sanitizeUiCollapsedMap(raw.collapsed),
+    folderCollapsed: sanitizeUiCollapsedMap(raw.folderCollapsed),
+    pages: sanitizeUiPageMap(raw.pages),
+    orderBy: raw.orderBy === 'updated' ? 'updated' : 'manual',
+    archivedFilter: raw.archivedFilter === 'show' || raw.archivedFilter === 'only' ? raw.archivedFilter : 'default',
+    groupBy: raw.groupBy === 'priority' ? 'priority' : 'workspace',
+    priorityFilter: sanitizeUiPriorityFilter(raw.priorityFilter),
+  }
+  return {
+    mode: 'ok',
+    state: isSameUiState(state, UI_STATE_INIT) ? UI_STATE_INIT : state,
+  }
+}
+
+/**
+ * Immutably apply a partial UI-state update to a sanitized v1 state.
+ * Drops `false` collapse flags and invalid page entries; returns the exact input
+ * reference when the normalized result is unchanged.
+ *
+ * @param {object} state - current sanitized UI state.
+ * @param {object} patch - fields to update.
+ * @returns {object} updated UI state, or `state` when unchanged.
+ */
+export function patchUiState(state, patch) {
+  const base = isPlainObject(state) && state.v === UI_STATE_SCHEMA_VERSION
+    ? readUiState(state).state
+    : UI_STATE_INIT
+  if (!isPlainObject(patch)) return base
+  const next = {
+    v: UI_STATE_SCHEMA_VERSION,
+    pinnedCollapsed: patch.pinnedCollapsed !== undefined ? patch.pinnedCollapsed === true : base.pinnedCollapsed,
+    projectsCollapsed: patch.projectsCollapsed !== undefined ? patch.projectsCollapsed === true : base.projectsCollapsed,
+    collapsed: patch.collapsed !== undefined ? sanitizeUiCollapsedMap(patch.collapsed) : base.collapsed,
+    folderCollapsed: patch.folderCollapsed !== undefined ? sanitizeUiCollapsedMap(patch.folderCollapsed) : base.folderCollapsed,
+    pages: patch.pages !== undefined ? sanitizeUiPageMap(patch.pages) : base.pages,
+    orderBy: patch.orderBy !== undefined ? (patch.orderBy === 'updated' ? 'updated' : 'manual') : base.orderBy,
+    archivedFilter: patch.archivedFilter !== undefined
+      ? (patch.archivedFilter === 'show' || patch.archivedFilter === 'only' ? patch.archivedFilter : 'default')
+      : base.archivedFilter,
+    groupBy: patch.groupBy !== undefined ? (patch.groupBy === 'priority' ? 'priority' : 'workspace') : base.groupBy,
+    priorityFilter: patch.priorityFilter !== undefined ? sanitizeUiPriorityFilter(patch.priorityFilter) : base.priorityFilter,
+  }
+  if (isSameUiState(next, base)) return state
+  return isSameUiState(next, UI_STATE_INIT) ? UI_STATE_INIT : next
+}
+
+/**
+ * Remove stale workspace, virtual-folder and page keys that no longer exist.
+ * Keeps `'level:*'` collapse keys when grouping by priority.
+ *
+ * @param {object} state - current sanitized v1 UI state.
+ * @param {Iterable<string>} validWorkspaceKeys - active workspace keys (including `''` if ungrouped exists).
+ * @param {Iterable<string>} validFolderKeys - active folder section keys (`<ws>:f:<id>` / `<ws>:u`).
+ * @returns {object} pruned state, or `state` unchanged when nothing was dropped.
+ */
+export function pruneUiState(state, validWorkspaceKeys, validFolderKeys) {
+  if (!isPlainObject(state) || state.v !== UI_STATE_SCHEMA_VERSION) return state
+  const wsKeys = validWorkspaceKeys instanceof Set ? validWorkspaceKeys : new Set(validWorkspaceKeys || [])
+  const folderKeys = validFolderKeys instanceof Set ? validFolderKeys : new Set(validFolderKeys || [])
+  const collapsed = {}
+  let changed = false
+  for (const [key, value] of Object.entries(isPlainObject(state.collapsed) ? state.collapsed : {})) {
+    if (value === true && (key.startsWith('level:') || wsKeys.has(key))) collapsed[key] = true
+    else changed = true
+  }
+  const folderCollapsed = {}
+  for (const [key, value] of Object.entries(isPlainObject(state.folderCollapsed) ? state.folderCollapsed : {})) {
+    if (value === true && folderKeys.has(key)) folderCollapsed[key] = true
+    else changed = true
+  }
+  const pages = {}
+  for (const [key, value] of Object.entries(isPlainObject(state.pages) ? state.pages : {})) {
+    if ((wsKeys.has(key) || folderKeys.has(key)) && Number.isInteger(value) && value > 0) pages[key] = value
+    else changed = true
+  }
+  if (!changed) return state
+  const next = { ...state, collapsed, folderCollapsed, pages }
+  return isSameUiState(next, UI_STATE_INIT) ? UI_STATE_INIT : next
+}
