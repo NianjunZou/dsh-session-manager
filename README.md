@@ -13,8 +13,8 @@ English: [`README_EN.md`](README_EN.md)
 - **宿主耐久排序与工作区重排**：支持指针手势拖拽会话行、`Alt+↑/↓` 与行菜单「上移 / 下移」调用 `workspaces.insertSessionBefore` 持久化排序；支持置顶区最小后缀重排与工作区 `workspaces.insertBefore` 排序。
 - **单点分层状态指示**：每行固定渲染单个官方 `StateDot`（等待输入 / 执行中 / 已完成未读 / 空闲），并将子智能体与后台任务归属汇总至悬停与无障碍文案；因客户端未提供权威失败位，不以近似代理误报红点。
 - **三级视觉层级与外观配置**：置顶会话、项目会话吸顶分区带、工作区目录行与会话行严格分层；支持在插件设置页调节缩进档位（极紧凑 / 紧凑 / 标准 / 宽松 / 超宽松）、行间距与每区块默认行数（5 / 8 / 12），保存即时生效。
-- **虚拟子目录与工作区投影归档**：每个工作区支持最多 20 个一级虚拟子目录，支持拖入归置与同工作区内排序；支持整组隐藏与恢复工作区（`dsh-plugin:dsh-session-manager:*` 命名空间持久存储，不改写宿主数据）。
-- **优先级与筛选胶囊条**：支持 P1–P4 四档优先级标签与批量修改；标题下筛选胶囊条支持叠加「需要处理」与 P1–P4，视图菜单支持按工作区 / 按优先级分组、手动 / 最近活跃排序与一键回退官方会话区。
+- **虚拟子目录与工作区投影归档**：每个工作区支持最多 20 个一级虚拟子目录，支持拖入归置与同工作区内排序；支持整组隐藏与恢复工作区（通过 `dsh-plugin:dsh-session-manager:*` 持久存储折叠、分页、子目录与视图偏好，重载不丢）。
+- **清爽顶栏与「需要处理」扁平直达队列**：单行顶栏仅在存在待处理或未读会话时显示「需要处理 N」入口，点开呈现扁平无折叠队列，点击即跳转并自动展开定位；P1–P4 优先级筛选收入视图菜单并在开启时临时显示快捷清除条，同时复用原生 `Toast`、`useSectionScroller` 与 `useContextMenu`。
 - **命令面板与内容搜索**：`⌘K` / `Ctrl+K` 打开统一面板，聚合本地标题/工作区匹配与宿主消息索引（优先使用 DSH `0.4.x` 流式 `sessions.searchStream`，向后回退 `0.3.x` `sessions.search`）、会话快捷操作及视图切换。
 - **子智能体树与行菜单**：标题栏自绘子智能体下拉列表（展示模型与思考强度，支持直达子会话与侧栏打开）及当前模型/工作区徽标；一级行菜单提供置顶、重命名、分叉、归档与复制 Session ID，二级菜单提供路径复制及基于 `remote.desktopFiles` 的文件管理器定位。
 
@@ -31,7 +31,7 @@ English: [`README_EN.md`](README_EN.md)
 
 ```bash
 npm ci
-npm run build         # 从 src/client/{core,body}.js 构建 client/client.js
+npm run build         # 从 src/client/{core,copy,styles,body}.js 构建 client/client.js
 npm run check         # 执行文档/链接/防泄漏校验与完整 verify 门禁
 npm run verify        # build + node --check + npm test + 插件契约检查
 npm run lint          # ESLint 源码检查

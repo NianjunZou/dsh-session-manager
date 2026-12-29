@@ -13,8 +13,8 @@ It registers an exclusive, reversible React occupant on the official `sidebar.wo
 - **Durable session & workspace ordering**: Pointer-gesture row drag, `Alt+↑/↓`, and row menu Move Up/Down write through `workspaces.insertSessionBefore`; pinned block dragging rewrites the minimal suffix; workspace dragging writes through `workspaces.insertBefore`.
 - **Single layered status dot**: Reuses the official `StateDot` vocabulary (waiting / running / finished-unread / idle) with subagent and background job counts aggregated into hover and accessibility labels (no false-positive failure dots).
 - **Three-tier hierarchy & volatile appearance settings**: Configurable indent preset, row density, and block page size in Host Config (`plugins.bundle.config`), taking effect immediately without restart.
-- **Virtual subfolders & workspace archive projection**: Up to 20 one-level folders per workspace and reversible whole-workspace hiding persisted under `dsh-plugin:dsh-session-manager:*` versioned keys without altering host records.
-- **Priority tags & filter strip**: P1–P4 labels, bulk priority editing, composable Needs Attention + P1–P4 filter chips, priority grouping mode, and a one-click escape hatch back to the native session list.
+- **Virtual subfolders, workspace archiving & persistent UI state**: Up to 20 one-level folders per workspace, reversible whole-workspace hiding, and persisted collapse/paging/view preferences under `dsh-plugin:dsh-session-manager:*` versioned keys without altering host records.
+- **Clean single-row header & direct-jump "Needs you" queue**: Header shows the `Needs you` queue trigger only when sessions require action; picking a row in the flat queue jumps directly and unfolds its ancestors. Priority filters live in the View Menu with a conditional active-filter strip, reusing native `Toast`, `useSectionScroller`, and `useContextMenu`.
 - **Command palette & streaming search**: `⌘K` / `Ctrl+K` palette combining local title/workspace matching with `sessions.searchStream` (with `0.3.x` `sessions.search` fallback), session actions, and view switches.
 - **Subagent dropdown & file reveal**: Header subagent dropdown showing model and reasoning effort, workspace/model badges, and file manager reveal via `remote.desktopFiles`.
 
@@ -30,7 +30,7 @@ Install `@pianner/dsh-session-manager` via DSH **Plugins → Add Plugin**, or po
 
 ```bash
 npm ci
-npm run build         # build client/client.js from src/client/{core,body}.js
+npm run build         # build client/client.js from src/client/{core,copy,styles,body}.js
 npm run check         # run doc, link, anti-leak, contract, and test gates
 npm run verify        # build + node --check + npm test + plugin contract check
 npm run lint          # ESLint check

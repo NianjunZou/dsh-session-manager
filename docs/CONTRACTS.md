@@ -2,7 +2,7 @@
 id: dsh-session-manager-contracts
 title: '外部契约真源（DSH >=0.3.0-rc.1 <0.5.0-0）'
 status: active
-version: 0.7.1
+version: 0.8.0
 target_host: 'DeepSeek Harness >=0.3.0-rc.1 <0.5.0-0 (verified on 0.4.0-rc.1)'
 updated: 2026-12-29
 ---
@@ -28,7 +28,8 @@ updated: 2026-12-29
 | 服务 | 调用接口 | 版本兼容与降级说明 |
 |---|---|---|
 | `workspaces` | `list`、`rename`、`create`、`insertBefore`、`insertSessionBefore` | 耐久工作区/会话排序与命名唯一真相源 |
-| `uiWorkspace` | `openSession`、`startSession`、`pinSession`、`unpinSession`、`archiveSession`、`unarchiveSession`、`forkSession`、`pickDirectory` | 会话动作直接触发，失败经通知条显式报告 |
+| `uiWorkspace` | `openSession`、`startSession`、`pinSession`、`unpinSession`、`archiveSession`、`unarchiveSession`、`forkSession`、`pickDirectory` | 会话动作直接触发，失败经原生 `Toast` 显式报告 |
+| `uiSidebar` / `uiContextMenu` | `useSectionScroller`、`useContextMenu`（经槽位/根注入按需接收，缺省安全降级） | 绑定 `.dsm-body` 滚顶联动与会话/工作区原生右键菜单 |
 | `sessions` | `list`、`using(..., s => s.rename(title))`、`refresh`、`refreshProjections`、`searchStream` / `search` | `0.4.0-alpha.2+` 使用流式 `searchStream({ query, archived: 'include' }, signal)`；`0.3.x` 自动回退 `search` |
 | `uiSession` | `sessionStatus`（`running` / `pendingInteraction` / `completionUnread`） | 只读消费状态信号；不存在失败位时不误报 |
 | `jobs` | `state` / `watchRows(sessionId)`（经 `ctx.get('jobs')` 动态绑定） | 延迟挂载或缺失时安全降级为无后台任务计数 |

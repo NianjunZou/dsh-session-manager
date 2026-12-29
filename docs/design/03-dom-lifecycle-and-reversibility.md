@@ -2,7 +2,7 @@
 id: session-manager-design-03-dom-lifecycle
 title: '专题三：排他槽位接管、DOM 标记生命周期与停用可逆性'
 status: active
-version: 0.7.1
+version: 0.8.0
 updated: 2026-12-29
 ---
 
@@ -47,4 +47,4 @@ DSH 的 `sidebar.workspaces` 为 `kind: 'single'` 单占位槽位。本插件以
 | **内联样式表** | `<style data-dsh-session-manager="1">` | `style.remove()` 彻底移除注入样式 |
 | **全局监听** | `window` `storage` 与 `⌘K` 监听、`document` 手势/弹窗监听 | 解绑全部监听器并销毁在途 `AbortController` |
 | **槽位占据** | `sidebar.workspaces`、`sidebar.footer.action`、`plugins.bundle.config`、`conversation.session.header.*` | 调用各自注册返回的 disposer，原生槽位与 `WorkspaceBrowser` 即刻恢复 |
-| **持久化数据** | 宿主会话/工作区/置顶/归档 + `dsh-plugin:dsh-session-manager:*` | **严禁改写或删库**，保证停用无数据损失且重启用状态完整 |
+| 持久化与通知 | 复用原生 `Toast` 替代 `.dsm-notice`，通过 `useSectionScroller` 与 `useContextMenu` 对齐宿主滚动和右键菜单；`ui-state` 持久化折叠/分页/视图偏好并在 `cleanup` 时完整保留 |

@@ -2,7 +2,7 @@
 id: dsh-session-manager-design
 title: '@pianner/dsh-session-manager 系统设计文档'
 status: active
-version: 0.7.1
+version: 0.8.0
 target_host: 'DeepSeek Harness >=0.3.0-rc.1 <0.5.0-0 (verified on 0.4.0-rc.1)'
 updated: 2026-12-29
 ---
@@ -21,8 +21,8 @@ DSH 原生左侧工作区浏览单元（`sidebar.workspaces`）受限于单占�
 
 ### 1.1 目标（Goals）
 - **G1 — 宿主数据单一真相源**：会话、工作区、置顶、归档、手动顺序与当前会话只读写 DSH 宿主服务，插件绝不自建平行会话库。
-- **G2 — 投影派生的唯一渲染链**：基于 `computeGroups -> filteredTree -> displayTree` 统一渲染工作区视图、优先级分组、需要处理过滤与 ⌘K 搜索可见集。
-- **G3 — 可逆接管与零残留卸载**：全量副作用托管于 `ctx.effect`，支持侧栏底部一键回退官方视图及停用后无损复原。
+- **G2 — 投影派生的唯一渲染链**：基于 `computeGroups -> priorityFilteredTree -> displayTree` 统一渲染工作区视图、优先级分组与 ⌘K 搜索可见集，「需要处理」视图改为从同一可见集派生的扁平直达队列。
+- **G3 — 可逆接管、UI 状态持久与原生能力复用**：全量副作用托管于 `ctx.effect`，复用原生 `Toast`、`useSectionScroller` 与 `useContextMenu`，并通过版本化 `ui-state` 持久化折叠/分页/视图偏好。
 - **G4 — 跨 DSH 0.3/0.4 契约对齐**：以单一源码同时适配 DSH `0.4.0-rc.1`（`searchStream`、`remote.desktopFiles`、`dsh-client-ui-primitives` 显式注入）并保留 `0.3.0-rc.2` 回退。
 
 ### 1.2 非目标（Non-Goals）
@@ -47,12 +47,14 @@ flowchart LR
   subgraph SRC["@pianner/dsh-session-manager (ESM + Single-File Client Bundle)"]
     HOSTENTRY["src/index.js<br/>Host Config Schema (indent / density / pageSize)"]
     CORE["src/client/core.js<br/>纯函数派生层 (无 DOM / 无 React)"]
+    COPY["src/client/copy.js + styles.js<br/>双语字典与内置样式表"]
     BODY["src/client/body.js<br/>视图组件 · 指针手势 · ⌘K · 注入面 apply()"]
     BUNDLE["client/client.js<br/>build-client.mjs 生成物"]
   end
 
   HOSTENTRY -.Config Schema.-> BODY
   CORE --> BUNDLE
+  COPY --> BUNDLE
   BODY --> BUNDLE
   SLOTS <--> BUNDLE
   BUNDLE --> SVC
@@ -64,9 +66,10 @@ flowchart LR
 | 模块文件 | 职责边界 | 所属专题 |
 |---|---|---|
 | [src/index.js](../src/index.js) | Host 侧导出 `name`、`Config`（`indent` / `density` / `pageSize` volatile 外观字段）与空 `apply()`，供插件设置页统一编辑持久化。 | 总览 / [专题一](design/01-sidebar-projection-and-state.md) |
-| [src/client/core.js](../src/client/core.js) | 无 `import` 纯派生层：状态点聚合（`statusOf`）、分组树（`computeGroups`）、排序（`orderMembers` / `pinRepinPlan`）、分页抬升（`requiredPageLimit`）、文件夹/归档校验与子智能体目录归一化。 | [专题一](design/01-sidebar-projection-and-state.md) / [专题二](design/02-subagent-tree-and-search.md) |
-| [src/client/body.js](../src/client/body.js) | React 视图层与宿主注入面：41 个 UI 组件、指针拖拽手势、⌘K 命令面板、筛选胶囊条、行/工作区/视图菜单、`ctx.effect` 与槽位注册。 | [专题二](design/02-subagent-tree-and-search.md) / [专题三](design/03-dom-lifecycle-and-reversibility.md) |
-| [client/client.js](../client/client.js) | 由 `scripts/build-client.mjs` 将 `core.js` 去 `export` 内联并与 `body.js` 拼接生成的单一浏览器端入口。 | [专题三](design/03-dom-lifecycle-and-reversibility.md) |
+| [src/client/core.js](../src/client/core.js) | 无 `import` 纯派生层：状态点聚合（`statusOf`）、分组树（`computeGroups`）、排序（`orderMembers` / `pinRepinPlan`）、分页抬升（`requiredPageLimit`）、文件夹/归档/UI 状态校验（`readUiState` / `patchUiState` / `pruneUiState`）与子智能体目录归一化。 | [专题一](design/01-sidebar-projection-and-state.md) / [专题二](design/02-subagent-tree-and-search.md) |
+| [src/client/copy.js](../src/client/copy.js) / [src/client/styles.js](../src/client/styles.js) | 静态 `zh` / `en` 文案词典与全 `--dsw-alias-*` 令牌样式表，构建期由 `build-client.mjs` 去 `export` 内联。 | [专题一](design/01-sidebar-projection-and-state.md) |
+| [src/client/body.js](../src/client/body.js) | React 视图层与宿主注入面：UI 组件、指针拖拽手势、扁平「需要处理」直达队列、`⌘K` 命令面板、原生 `Toast` / `useSectionScroller` / `useContextMenu` 绑定与 `ctx.effect` 槽位注册。 | [专题二](design/02-subagent-tree-and-search.md) / [专题三](design/03-dom-lifecycle-and-reversibility.md) |
+| [client/client.js](../client/client.js) | 由 `scripts/build-client.mjs` 将 `core.js`、`copy.js`、`styles.js` 去 `export` 内联并与 `body.js` 拼接生成的单一浏览器端入口。 | [专题三](design/03-dom-lifecycle-and-reversibility.md) |
 
 ---
 
@@ -76,7 +79,7 @@ flowchart LR
 
 1. **宿主单真源不变量**：会话、工作区、置顶、归档、手动顺序与当前会话 **MUST NOT** 在插件存储中复制第二份权威状态；所有写入 **MUST** 调用宿主服务并在失败时向用户显式提示。
 2. **纯派生与单文件构建不变量**：`src/client/core.js` **MUST NOT** 出现 `import` 或 DOM/React 引用；任何对 `src/client/*` 的修改 **MUST** 经 `npm run build` 同步生成 `client/client.js`。
-3. **版本化持久化与只读降级不变量**：插件自有持久化键集合固定为 `dsh-plugin:dsh-session-manager:{folders,archived-workspaces,takeover,resume-hint}` 与历史键 `dsh-session-manager.priority`；读取高于当前 schema 版本的快照时 **MUST** 降级为只读态，禁止旧版本插件覆写新版本数据。
+3. **版本化持久化与只读降级不变量**：插件自有持久化键集合固定为 `dsh-plugin:dsh-session-manager:{folders,archived-workspaces,ui-state,takeover,resume-hint}` 与历史键 `dsh-session-manager.priority`；读取高于当前 schema 版本的快照时 **MUST** 降级为只读态，禁止旧版本插件覆写新版本数据。
 4. **单点无误报不变量**：每条会话行 **MUST** 仅渲染 1 个官方 `StateDot`（`等待 > 执行中 > 已完成未读 > 空闲`），**MUST NOT** 基于 `jobsFailed` 或 `lastTurnCompleted === false` 渲染红点误报。
 5. **停用无残留与数据安全不变量**：`cleanup()` / `dispose()` **MUST** 注销全部槽位注册、移除 `data-dsh-session-manager` 样式与 DOM、解绑全局键盘与 `storage` 监听，且 **MUST NOT** 删除用户持久化的文件夹/归档工作区/优先级数据或篡改宿主数据。
 
@@ -105,7 +108,7 @@ flowchart LR
 | **ADR-001** | 在单值槽位 `sidebar.workspaces` 上排他占座，通过 `takeover` 开关支持一键回退 | 否决 **在原生列表内局部 DOM 补丁注入**（React 协调与原生子槽所有权冲突脆弱，排他占座可确保整棵树视觉与键盘交互一致且停用 100% 无损恢复） |
 | **ADR-002** | `core.js` 纯函数 + `body.js` 拼接生成单文件 `client/client.js` | 否决 **多文件浏览器模块动态加载**（DSH client loader 要求单文件 `window.__ModuleLoader__.load` 产物，拼接构建兼顾模块化测试与零消费者构建） |
 | **ADR-003** | 使用指针手势（`pointerdown/move/up`）实现拖拽，并在 `document` 上转发防丢失 | 否决 **HTML5 Drag and Drop**（行内子元素会继承 `draggable` 并触发 `pointercancel` 打断手势；指针手势支持跨容器落点与边缘帧级自动滚动） |
-| **ADR-004** | 搜索与筛选解耦为「常驻筛选胶囊条 + `⌘K` 命令面板」且移除顶部搜索框 | 否决 **顶部常驻输入框 + 菜单/面板重复入口**（单一归属原则：每项动作只存在一个入口层，减少窄侧栏空间挤占） |
+| **ADR-004** | 清爽单行顶栏 + 按需「需要处理」扁平队列 + 视图菜单筛选（仅激活时展示 `.dsm-active-filters`）+ 原生 `Toast` / `useSectionScroller` / `useContextMenu` 复用 | 否决 **顶部常驻第二排胶囊条与树内 `attentionOnly` 过滤**（常驻条挤占侧栏空间，树过滤会把待处理会话锁在已折叠工作区内且需要手动退出） |
 | **ADR-005** | 不展示会话级失败红点，仅在悬停/无障碍文案透出事实 | 否决 **沿用 `jobsFailed` 或 `lastTurnCompleted === false` 推断失败**（两项代理在历史结算任务与中断场景均高频误报，待宿主暴露权威失败位后再接入） |
 
 ---

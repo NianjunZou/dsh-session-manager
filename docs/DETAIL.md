@@ -6,8 +6,8 @@ Codex-style left session list for DeepSeek Harness workspaces with durable order
 
 - **Durable ordering & workspace hierarchy**: Reorder sessions via pointer drag, `Alt+↑/↓`, or row menu (`workspaces.insertSessionBefore`), reorder pinned sessions and workspaces, and organize sessions under three visual tiers with volatile indent, row density, and page-size settings.
 - **Single layered status dot**: Uses DSH's native `StateDot` vocabulary (`waiting` / `running` / `finished-unread` / `idle`) and aggregates subagent and background job activity into tooltips and screen-reader labels.
-- **Virtual subfolders & workspace archiving**: Group sessions into up to 20 one-level subfolders per workspace and hide archived workspaces without mutating host records.
-- **Priority tags, filters & `⌘K` command palette**: Assign P1–P4 labels individually or in bulk, compose `Needs Attention` and priority filter chips, switch between workspace and priority grouping, and search titles alongside DSH message content (`sessions.searchStream`).
+- **Virtual subfolders & persisted UI state**: Group sessions into up to 20 one-level subfolders per workspace, hide archived workspaces, and persist collapse, paging, and view preferences across reloads with automatic pruning.
+- **Direct-jump "Needs you" queue, priority tags & `⌘K` palette**: Open a flat queue to jump straight to waiting or unread sessions, assign P1–P4 labels individually or in bulk, filter/group from the View Menu, search via `sessions.searchStream` in `⌘K`, and reuse native `Toast`, scroll handoff, and context menus.
 - **Reversible takeover**: Toggle back to the native session list anytime from the sidebar footer or view menu; disabling the plugin restores native UI with zero data migration.
 
 ## Limitations
