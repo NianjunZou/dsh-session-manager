@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.8.0 - 2026-12-29
+
+### 路线 A 架构重构与 DSH 0.4 原生能力复用
+
+- **清爽单行顶栏与条件筛选条**：移除常驻占据纵向空间的 `.dsm-filters` 第二排胶囊条，恢复紧凑单行顶栏；优先级筛选（P1–P4）收入视图菜单（`filterLevel:*`），仅在启用优先级筛选时按需显示 `.dsm-active-filters` 快捷清除条。
+- **「需要处理」回归扁平直达队列**：顶栏「需要处理 N」按钮（存在待处理或未读会话时按需出现，含等待交互预警态）改为打开扁平、无折叠阻挡的直达队列（等待批准/确认/回答优先、已完成未读次之，按最近活跃排序）；点击任一条直接打开目标会话、自动退出队列并展开定位其所属工作区与子目录。
+- **完整 UI 状态持久化与防覆盖修正**：新增版本化存储键 `dsh-plugin:dsh-session-manager:ui-state`（`v: 1`），通过 `dsh-client-store` 持久化 `pinnedCollapsed`、`projectsCollapsed`、`collapsed`（含未分组 `''` 键）、`folderCollapsed`、`pages`、`orderBy`、`archivedFilter`、`groupBy` 与 `priorityFilter`，支持跨窗口 `storage` 同步、高版本只读降级、已删除工作区/子目录自动剪枝，并修复初次挂载时自动定位逻辑覆盖已折叠工作区及遗留 `setLevelCollapsed` 的问题。
+- **原生通知与交互复用**：
+  - 修复 `clearNotice` 调用 `noticeSource.set(null)` 时把 `null` 字符串化为 `"null"` 导致提示条无法关闭的问题；移除自研底部 `.dsm-notice`，统一改用原生 `@deepseek-ai/dsh-client-ui-primitives` `Toast`。
+  - 接入 DSH `0.4.0` 原生 `useSectionScroller`（绑定 `.dsm-body` 实现侧栏滚顶平滑联动）与 `useContextMenu`（在会话行与工作区行挂接原生右键 / `Shift+F10` 菜单）。
+- **模块拆分与文档/契约更新**：将双语字典与样式表从 [src/client/body.js](src/client/body.js) 拆分为 [src/client/copy.js](src/client/copy.js) 与 [src/client/styles.js](src/client/styles.js)，经 [scripts/build-client.mjs](scripts/build-client.mjs) 内联产出单文件 [client/client.js](client/client.js)；「已归档工作区」视图同步增加 `.dsm-queue-head` 返回条，不再与项目树叠放。
+- **空态布局与视觉细节打磨**：空筛选提示与一键清除移入项目会话区块内；会话行尾操作按钮默认不占位、时间戳贴右对齐并增强当前行与禁用重置按钮对比度；精简侧栏底部接管切换文案避免窄栏截断。
+
 ## 0.7.1 - 2026-12-28
 
 ### 适配 DSH 0.4.0-rc.1
