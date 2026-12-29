@@ -373,7 +373,11 @@
 - 与本地 DSH 源码 checkout 的 alignment lane 仍有**既有漂移**（`ui-primitives` 的 `Menu` 把
   `submenu` 类型从 `MenuEntry[]` 收窄为 `MenuItem[]`），与本次改动无关，未伪造通过。
 
-## 0.2.0 - 2026-11-08（开发中）
+## 0.2.0 - 2026-11-08
+
+### 变更记录
+
+- **基础与虚拟子目录里程碑**：确立单占位 `sidebar.workspaces` 可逆接管模型、`StateDot` 单点语义（不以近似代理误报失败态）与工作区一级虚拟子目录（`dsh-plugin:dsh-session-manager:folders`，每工作区上限 20），并完成首轮 0.1.7 / 0.2.0 验收与双语详情页词典接入。
 
 ### 新增
 

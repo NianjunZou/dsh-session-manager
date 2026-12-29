@@ -28,6 +28,7 @@
     "lint": "eslint .",
     "verify:contract": "node scripts/check-plugin-contract.mjs .",
     "verify": "npm run build && node --check client/client.js && npm test && npm run verify:contract",
+    "check": "node scripts/check.mjs && npm run verify",
     "build": "node scripts/build-client.mjs",
     "test:core": "node --test test/core.test.js",
     "verify:align": "DSH_SOURCE=${DSH_SOURCE:-$HOME/deepseek-harness-0.4.0-alpha.1} node --test test/alignment.test.js",

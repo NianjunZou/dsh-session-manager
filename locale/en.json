@@ -1,6 +1,7 @@
 {
   "meta": {
     "title": "Session Manager",
-    "description": "Codex-style left session list for DSH workspaces: virtual subfolders, running/idle dots, pinning, archive, priorities, drag reordering."
+    "description": "Codex-style left session list for DSH workspaces: virtual subfolders, running/idle dots, pinning, archive, priorities, drag reordering.",
+    "detail": "docs/DETAIL.md"
   }
 }
