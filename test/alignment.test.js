@@ -381,6 +381,16 @@ test('the native row seats this plugin forwards still exist with the same kinds'
   }
 })
 
+test('native section scroller and context menu hooks we bind still match the shell', { skip }, () => {
+  const sidebarContract = read('packages/client/ui-sidebar/src/client/contract/slots.ts')
+  assert.match(sidebarContract, /readonly bindScrollerRef: RefCallback<HTMLElement>/)
+  assert.match(sidebarContract, /readonly useSectionScroller: UseSectionScroller/)
+  const menuTrigger = read('packages/client/ui-context-menu/src/client/trigger.ts')
+  assert.match(menuTrigger, /getTriggerProps\(/)
+  const workspaceSlots = read('packages/client/ui-workspace/src/client/contract/slots.ts')
+  assert.match(workspaceSlots, /workspace:\s*\{\s*readonly workspaceId: WorkspaceId;\s*readonly path: string;\s*readonly displayTitle: string\s*\}/)
+})
+
 test('the peer range covers the checkout and excludes the next minor prerelease', { skip }, () => {
   const range = pkg.peerDependencies['@deepseek-ai/dsh-client-ui-slots']
   // The repository uses the two-clause form; assert that shape before reading it

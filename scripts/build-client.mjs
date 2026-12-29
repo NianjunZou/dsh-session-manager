@@ -18,7 +18,11 @@ import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
-const CORE = resolve(root, 'src/client/core.js')
+const MODULES = [
+  'src/client/core.js',
+  'src/client/copy.js',
+  'src/client/styles.js',
+]
 const BODY = resolve(root, 'src/client/body.js')
 const OUT = resolve(root, 'client/client.js')
 
@@ -26,21 +30,22 @@ const OUT = resolve(root, 'client/client.js')
 const PLUGIN_ID = '@pianner/dsh-session-manager'
 
 /**
- * Strip the `export ` prefix from top-level declarations so the module can be
- * inlined into the factory body, where every name shares one scope.
- * @param {string} source - ESM source of the pure core.
+ * Strip the `export ` prefix from top-level declarations so an ESM source file
+ * can be inlined into the factory body, where every name shares one scope.
+ * @param {string} source - authored ESM module source.
+ * @param {string} relPath - relative path for diagnostics.
  * @returns {string} the same source with top-level `export ` keywords removed.
  */
-function inlineCore(source) {
+function inlineModule(source, relPath) {
   if (/^\s*import\s/m.test(source)) {
-    throw new Error('src/client/core.js must stay dependency-free: found an `import` statement')
+    throw new Error(`${relPath} must stay dependency-free: found an \`import\` statement`)
   }
   if (/^\s*export\s+default\s/m.test(source) || /^\s*export\s*\{/m.test(source)) {
-    throw new Error('src/client/core.js must use only `export function` / `export const` declarations')
+    throw new Error(`${relPath} must use only \`export function\` / \`export const\` declarations`)
   }
   const stripped = source.replace(/^export\s+(?=(?:async\s+)?(?:function|const|let|class)\b)/gm, '')
   if (/^export\b/m.test(stripped)) {
-    throw new Error('src/client/core.js has an export form this build cannot inline')
+    throw new Error(`${relPath} has an export form this build cannot inline`)
   }
   return stripped
 }
@@ -51,12 +56,15 @@ function indent(source, spaces) {
   return source.split('\n').map(line => (line === '' ? '' : pad + line)).join('\n')
 }
 
-const core = inlineCore(readFileSync(CORE, 'utf8'))
+const inlined = MODULES.map((relPath) => {
+  const source = inlineModule(readFileSync(resolve(root, relPath), 'utf8'), relPath)
+  return `    // ---- inlined from ${relPath} ----\n${indent(source, 4)}\n    // ---- end ${relPath} ----`
+}).join('\n\n')
 const body = readFileSync(BODY, 'utf8')
 
 const bundle = `/*!
  * ${PLUGIN_ID} — generated client bundle. DO NOT EDIT.
- * Source of truth: src/client/core.js (pure derivation) + src/client/body.js (view).
+ * Source of truth: src/client/core.js + src/client/copy.js + src/client/styles.js + src/client/body.js
  * Rebuild with: npm run build
  * License: MIT.
  */
@@ -67,9 +75,7 @@ window.__ModuleLoader__.load({
     var exports = module.exports
     Object.defineProperty(exports, Symbol.toStringTag, { value: 'Module' })
 
-    // ---- inlined from src/client/core.js ----
-${indent(core, 4)}
-    // ---- end src/client/core.js ----
+${inlined}
 
 ${indent(body, 4)}
     return module.exports

@@ -38,8 +38,12 @@ function createReact() {
     if (typeof element === 'string' || typeof element === 'number') return String(element)
     if (typeof element.type === 'function') {
       const slot = cursor++
-      const instance = instances[slot] || (instances[slot] = { cursor: 0, state: [], effectCursor: 0 })
+      const existing = instances[slot]
+      const instance = existing && existing.type === element.type
+        ? existing
+        : (instances[slot] = { type: element.type, cursor: 0, refCursor: 0, state: [], refs: [], effectCursor: 0 })
       instance.cursor = 0
+      instance.refCursor = 0
       instance.effectCursor = 0
       const previous = current
       current = instance
@@ -102,7 +106,12 @@ function createReact() {
     },
     useMemo(compute) { return compute() },
     useCallback(fn) { return fn },
-    useRef(initial = null) { return { current: initial } },
+    useRef(initial = null) {
+      const instance = hook()
+      const index = instance.refCursor++
+      if (!(index in instance.refs)) instance.refs[index] = { current: initial }
+      return instance.refs[index]
+    },
     render(Component, props) {
       cursor = 0
       effects = []
@@ -1289,19 +1298,29 @@ test('the priority filter keeps the tree and composes by level', () => {
     return plain(ids)
   }
   applied.injected.priorityStore.set({ 'w1-a': 'p1', 'w1-b': 'p3' })
-  const clickLevel = (level) => {
-    let chip = null
+  // Idle header has no permanent filter chip strip.
+  let idleStrip = null
+  walk(render().tree, node => {
+    if (node.props?.className === 'dsm-active-filters') idleStrip = node
+  })
+  assert.equal(idleStrip, null, 'active filter strip is hidden at rest')
+  const clickLevelViaViewMenu = (level) => {
+    let menu = null
     walk(render().tree, node => {
-      if (node.props?.['data-level'] === level && String(node.props?.className ?? '').includes('dsm-chip')) chip = node
+      if (node.type === 'stub-menu' && node.props.items?.some(item => item.id === `filterLevel:${level}`)) menu = node
     })
-    assert.ok(chip, 'the header strip offers ' + level)
-    chip.props.onClick()
+    assert.ok(menu, 'the view menu offers filterLevel:' + level)
+    menu.props.onSelect(`filterLevel:${level}`)
   }
   assert.equal(listed(render().tree).includes('w1-b'), true, 'unfiltered lists both')
-  clickLevel('p1')
-  assert.deepEqual(listed(render().tree), ['w1-a'], 'only P1 remains')
+  clickLevelViaViewMenu('p1')
+  const filteredTree = render().tree
+  assert.deepEqual(listed(filteredTree), ['w1-a'], 'only P1 remains')
+  let activeStrip = null
+  walk(filteredTree, node => { if (node.props?.className === 'dsm-active-filters') activeStrip = node })
+  assert.ok(activeStrip, 'conditional active filter strip appears when priority filter is active')
   let heading = null
-  walk(render().tree, node => { if (node.props?.className === 'dsm-project-header') heading = node })
+  walk(filteredTree, node => { if (node.props?.className === 'dsm-project-header') heading = node })
   assert.ok(heading, 'the project structure stays')
 })
 test('a new priority label reaches the rows immediately', () => {
@@ -2486,6 +2505,11 @@ test('workspace archive confirms, hides, restores and the archived view opens', 
   restore.props.onClick()
   tree = region.render().tree
   assert.deepEqual(plain(applied.injected.workspaceArchiveStore.getSnapshot().workspaceIds), [])
+  let backBtn = null
+  walk(tree, node => { if (node.props?.className === 'dsm-queue-back') backBtn = node })
+  assert.ok(backBtn, 'workspace archive view exposes back-to-list button')
+  backBtn.props.onClick()
+  tree = region.render().tree
   let restoredGroup = null
   walk(tree, node => { if (node.props?.['data-dsm-group'] === 'w2') restoredGroup = node })
   assert.ok(restoredGroup, 'restored workspace returns to the tree')
@@ -2555,7 +2579,7 @@ test('priority grouping keeps row workspace identity for keyboard and drag moves
   assert.equal(moves(applied.calls).length, 2, 'row menu move reaches the host inside priority grouping')
 })
 
-test('needs-attention chip count and filtered rows share one visible set', () => {
+test('needs-attention header entry opens a flat queue and directly jumps to the picked session', () => {
   const applied = applyPlugin()
   const data = fixtures()
   data.workspaces.archivedSessionIds = ['w1-c']
@@ -2565,6 +2589,8 @@ test('needs-attention chip count and filtered rows share one visible set', () =>
     ['w1-c', { completionUnread: true }],
     ['w2-a', { pendingInteraction: 'question' }],
   ])
+  // Collapse workspace w1 so a waiting session would normally be hidden inside a folded group.
+  applied.injected.uiStateActions.update({ collapsed: { w1: true } })
   const render = () => applied.react.render(applied.registered.Component, {
     wide: true,
     expandSidebar: () => {},
@@ -2577,14 +2603,231 @@ test('needs-attention chip count and filtered rows share one visible set', () =>
     ...applied.injected,
   }).tree
   let tree = render()
-  let chip = null
+  let attnBtn = null
   walk(tree, node => {
-    if (node.props?.className === 'dsm-chip' && String(node.props.title ?? '').startsWith('attention.show')) chip = node
+    if (node.props?.className === 'dsm-head-attention') attnBtn = node
   })
-  assert.ok(chip, 'needs-attention chip renders')
-  assert.match(chip.props.title, /"n":1/, 'archived session and archived workspace do not raise the count')
-  chip.props.onClick()
+  assert.ok(attnBtn, 'needs-attention header pill renders')
+  assert.match(attnBtn.props.title, /"n":1/, 'archived session and archived workspace do not raise the count')
+  assert.equal(rowsOf(tree).some(row => row.props['data-dsm-session'] === 'w1-a'), false, 'w1 is initially collapsed in the tree')
+  attnBtn.props.onClick()
   tree = render()
-  const ids = rowsOf(tree).map(row => row.props['data-dsm-session'])
-  assert.deepEqual(plain(ids), ['w1-a'], 'the filtered list contains exactly the counted rows')
+  let queueHead = null
+  walk(tree, node => { if (node.props?.className === 'dsm-queue-head') queueHead = node })
+  assert.ok(queueHead, 'clicking needs-attention opens the flat queue panel')
+  const queueRows = rowsOf(tree)
+  assert.deepEqual(plain(queueRows.map(row => row.props['data-dsm-session'])), ['w1-a'], 'flat queue reveals waiting sessions even when their workspace was collapsed')
+  queueRows[0].props.onClick({})
+  tree = render()
+  assert.deepEqual(applied.calls.filter(call => call[0] === 'openSession'), [['openSession', 'w1-a']])
+  let queueAfter = null
+  walk(tree, node => { if (node.props?.className === 'dsm-queue-head') queueAfter = node })
+  assert.equal(queueAfter, null, 'picking a session closes the flat queue back to the tree')
+  assert.ok(rowsOf(tree).some(row => row.props['data-dsm-session'] === 'w1-a'), 'jumping also unfolds its collapsed workspace')
+})
+
+test('notices render via native Toast and clearNotice hides instead of showing "null"', () => {
+  const applied = applyPlugin()
+  const noticeSource = applied.injected.hooks.notice
+  const renderWithNotice = () => applied.react.render(applied.registered.Component, {
+    wide: true,
+    expandSidebar: () => {},
+    useSessions: selector => selector(fixtures().list),
+    useWorkspaces: selector => selector(fixtures().workspaces),
+    useSessionStatus: selector => selector(fixtures().statuses),
+    useJobs: selector => selector(fixtures().jobs),
+    useNotice: selector => selector(noticeSource.getSnapshot()),
+    t: (key, params) => (params ? `${key}:${JSON.stringify(params)}` : key),
+    ...applied.injected,
+  }).tree
+
+  applied.injected.reportNotice('filed cleanly')
+  let tree = renderWithNotice()
+  let toast = null
+  walk(tree, node => { if (node.type === 'stub-toast') toast = node })
+  assert.ok(toast, 'active notice renders through native Toast')
+  assert.equal(toast.props.text, 'filed cleanly')
+  assert.equal(toast.props.tone, 'success')
+
+  applied.injected.clearNotice()
+  assert.equal(noticeSource.getSnapshot(), null, 'clearNotice sets notice snapshot to null, never "null"')
+  tree = renderWithNotice()
+  toast = null
+  walk(tree, node => { if (node.type === 'stub-toast') toast = node })
+  assert.equal(toast, null, 'cleared notice unmounts Toast cleanly')
+})
+
+test('ui-state persists collapse, paging, and view prefs without clobbering on initial mount and prunes deleted workspaces', () => {
+  const first = applyPlugin()
+  const data = fixtures()
+  const renderRegionWith = (plugin) => {
+    const render = () => plugin.react.render(plugin.registered.Component, {
+      wide: true,
+      expandSidebar: () => {},
+      useSessions: selector => selector(data.list),
+      useWorkspaces: selector => selector(data.workspaces),
+      useSessionStatus: selector => selector(data.statuses),
+      useJobs: selector => selector(data.jobs),
+      useNotice: selector => selector(undefined),
+      t: key => key,
+      ...plugin.injected,
+    })
+    return { render, tree: render().tree }
+  }
+  const firstRegion = renderRegionWith(first)
+  // Collapse workspace w1 and projects, plus update orderBy & groupBy via menus/buttons.
+  let w1Header = null
+  walk(firstRegion.tree, node => {
+    if (node.props?.['data-dsm-group'] === 'w1') {
+      walk(node, child => { if (child.props?.className === 'dsm-section-header' && !w1Header) w1Header = child })
+    }
+  })
+  assert.ok(w1Header)
+  w1Header.props.onClick()
+  let views = null
+  walk(firstRegion.tree, node => {
+    if (node.type === 'stub-menu' && node.props.items?.some(item => item.id === 'orderUpdated')) views = node
+  })
+  views.props.onSelect('orderUpdated')
+  const saved = plain(first.injected.uiStateStore.getSnapshot())
+  assert.equal(saved.collapsed.w1, true)
+  assert.equal(saved.orderBy, 'updated')
+
+  // Fresh mount seeded with persisted ui-state where currentId ('pinned' or 'w1-a') sits inside w1.
+  const second = applyPlugin()
+  second.injected.uiStateStore.set(saved)
+  data.list.byId.pinned.retainedBy = { mainView: 0 }
+  data.list.byId['w1-a'].retainedBy = { mainView: 1 }
+  const secondRegion = renderRegionWith(second)
+  assert.equal(rowsOf(secondRegion.tree).some(row => row.props['data-dsm-session'] === 'w1-a'), false,
+    'initial mount does not unfold persisted collapsed workspace holding currentId')
+  assert.equal(second.injected.uiStateStore.getSnapshot().orderBy, 'updated', 'view preference restored across reload')
+
+  // Deleting workspace w2 triggers automatic pruning of stale keys once workspaceReady.
+  second.injected.uiStateActions.update({ collapsed: { w1: true, deletedWs: true }, pages: { deletedWs: 10 } })
+  assert.equal(second.injected.uiStateStore.getSnapshot().collapsed.deletedWs, true)
+  secondRegion.render()
+  assert.equal(second.injected.uiStateStore.getSnapshot().collapsed.deletedWs, undefined, 'deleted workspace collapse key pruned')
+  assert.equal(second.injected.uiStateStore.getSnapshot().pages.deletedWs, undefined, 'deleted workspace page key pruned')
+  assert.equal(second.injected.uiStateStore.getSnapshot().collapsed.w1, true, 'live workspace collapse key kept')
+
+  // Late initial currentId hydration right after mount must not clobber persisted collapse state,
+  // whereas explicitly switching to another session inside the collapsed workspace reveals it.
+  const third = applyPlugin()
+  const thirdData = fixtures()
+  delete thirdData.list.byId.pinned.retainedBy
+  third.injected.uiStateStore.set({ ...saved, collapsed: { w1: true } })
+  const renderThird = () => third.react.render(third.registered.Component, {
+    wide: true,
+    expandSidebar: () => {},
+    useSessions: selector => selector(thirdData.list),
+    useWorkspaces: selector => selector(thirdData.workspaces),
+    useSessionStatus: selector => selector(thirdData.statuses),
+    useJobs: selector => selector(thirdData.jobs),
+    useNotice: selector => selector(undefined),
+    t: key => key,
+    ...third.injected,
+  })
+  let thirdRender = renderThird()
+  assert.equal(rowsOf(thirdRender.tree).some(row => row.props['data-dsm-session'] === 'w1-a'), false,
+    'ready snapshot with no currentId keeps w1 collapsed')
+  thirdData.list.byId['w1-a'].retainedBy = { mainView: 1 }
+  thirdRender = renderThird()
+  assert.equal(rowsOf(thirdRender.tree).some(row => row.props['data-dsm-session'] === 'w1-a'), false,
+    'late initial currentId hydration within startup window preserves collapsed workspace')
+  delete thirdData.list.byId['w1-a'].retainedBy
+  thirdData.list.byId['w1-b'].retainedBy = { mainView: 2 }
+  renderThird()
+  thirdRender = renderThird()
+  assert.equal(rowsOf(thirdRender.tree).some(row => row.props['data-dsm-session'] === 'w1-b'), true,
+    'switching currentId to another session unfolds its collapsed workspace')
+})
+
+test('empty priority filter message and clear action render inside .dsm-project', () => {
+  const applied = applyPlugin()
+  const data = fixtures()
+  const render = () => applied.react.render(applied.registered.Component, {
+    wide: true,
+    expandSidebar: () => {},
+    useSessions: selector => selector(data.list),
+    useWorkspaces: selector => selector(data.workspaces),
+    useSessionStatus: selector => selector(data.statuses),
+    useJobs: selector => selector(data.jobs),
+    useNotice: selector => selector(undefined),
+    t: key => key,
+    ...applied.injected,
+  })
+  let { tree } = render()
+  let views = null
+  walk(tree, node => {
+    if (node.type === 'stub-menu' && node.props.items?.some(item => item.id === 'filterLevel:p1')) views = node
+  })
+  assert.ok(views)
+  views.props.onSelect('filterLevel:p1')
+  ;({ tree } = render())
+  let projectNode = null
+  walk(tree, node => { if (node.props?.className === 'dsm-project') projectNode = node })
+  assert.ok(projectNode)
+  let projectEmpty = null
+  let clearButton = null
+  walk(projectNode, node => {
+    if (node.props?.className === 'dsm-empty') projectEmpty = node
+    if (node.type === 'button' && node.props?.className === 'dsm-empty-action') clearButton = node
+  })
+  assert.ok(projectEmpty, 'filter.empty renders inside .dsm-project')
+  assert.ok(clearButton, 'filter.clear renders inside .dsm-empty')
+  clearButton.props.onClick()
+  ;({ tree } = render())
+  assert.equal(rowsOf(tree).some(row => row.props['data-dsm-session'] === 'w1-a'), true, 'clicking filter.clear restores sessions')
+})
+
+test('useSectionScroller and useContextMenu bind to body and rows cleanly', () => {
+  const applied = applyPlugin()
+  const data = fixtures()
+  let scrollerBound = null
+  const openedMenus = []
+  const fakeContextMenu = () => ({
+    getTriggerProps: (target, handlers = {}) => ({
+      ...handlers,
+      onContextMenu: (event) => {
+        handlers.onContextMenu?.(event)
+        openedMenus.push(target)
+      },
+    }),
+  })
+  const tree = applied.react.render(applied.registered.Component, {
+    wide: true,
+    expandSidebar: () => {},
+    useSectionScroller: () => ({ bindScrollerRef: (el) => { scrollerBound = el } }),
+    useContextMenu: fakeContextMenu,
+    useSessions: selector => selector(data.list),
+    useWorkspaces: selector => selector(data.workspaces),
+    useSessionStatus: selector => selector(data.statuses),
+    useJobs: selector => selector(data.jobs),
+    useNotice: selector => selector(undefined),
+    t: key => key,
+    ...applied.injected,
+  }).tree
+  let body = null
+  walk(tree, node => { if (node.props?.className === 'dsm-body') body = node })
+  assert.ok(body && typeof body.props.ref === 'function', '.dsm-body binds section scroller ref')
+  const fakeEl = { scrollTop: 0 }
+  body.props.ref(fakeEl)
+  assert.equal(scrollerBound, fakeEl, 'bindScrollerRef receives .dsm-body element')
+
+  const row = rowsOf(tree).find(candidate => candidate.props['data-dsm-session'] === 'w1-a')
+  assert.equal(typeof row.props.onContextMenu, 'function')
+  row.props.onContextMenu({})
+  let wsRow = null
+  walk(tree, node => {
+    if (node.props?.['data-dsm-group'] === 'w1') {
+      walk(node, child => { if (child.props?.className === 'dsm-section-row' && !wsRow) wsRow = child })
+    }
+  })
+  assert.equal(typeof wsRow.props.onContextMenu, 'function')
+  wsRow.props.onContextMenu({})
+  assert.deepEqual(openedMenus.map(entry => [entry.kind, entry.value.sessionId ?? entry.value.workspaceId]), [
+    ['session', 'w1-a'],
+    ['workspace', 'w1'],
+  ])
 })

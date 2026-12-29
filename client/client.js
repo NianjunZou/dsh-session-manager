@@ -1,6 +1,6 @@
 /*!
  * @pianner/dsh-session-manager — generated client bundle. DO NOT EDIT.
- * Source of truth: src/client/core.js (pure derivation) + src/client/body.js (view).
+ * Source of truth: src/client/core.js + src/client/copy.js + src/client/styles.js + src/client/body.js
  * Rebuild with: npm run build
  * License: MIT.
  */
@@ -1882,7 +1882,1043 @@ window.__ModuleLoader__.load({
       return parts.length === 0 ? cwd : parts[parts.length - 1]
     }
 
+    /* ------------------------------------------------------------------ *
+     * Persisted UI state
+     *
+     * Collapse, paging and view preferences persist across reloads through the
+     * plugin's versioned store (`dsh-plugin:dsh-session-manager:ui-state`), never
+     * transient controls (bulk selection, palette, drag, rename dialogs).
+     * ------------------------------------------------------------------ */
+
+    /** Current persisted UI-state schema version. */
+    const UI_STATE_SCHEMA_VERSION = 1
+    /** Highest bounded per-block page size accepted from storage. */
+    const UI_STATE_MAX_PAGE = 500
+
+    const UI_PRIORITY_LEVELS = Object.freeze(['p1', 'p2', 'p3', 'p4'])
+    const UI_PRIORITY_LEGACY = Object.freeze({ red: 'p1', amber: 'p2', green: 'p3', blue: 'p4' })
+
+    /** Immutable default UI state, also the fallback when storage is empty or unusable. */
+    const UI_STATE_INIT = Object.freeze({
+      v: UI_STATE_SCHEMA_VERSION,
+      pinnedCollapsed: false,
+      projectsCollapsed: false,
+      collapsed: Object.freeze({}),
+      folderCollapsed: Object.freeze({}),
+      pages: Object.freeze({}),
+      orderBy: 'manual',
+      archivedFilter: 'default',
+      groupBy: 'workspace',
+      priorityFilter: Object.freeze([]),
+    })
+
+    /**
+     * Whether a key read from UI state storage is safe as a plain-object property.
+     * Unlike {@link isSafeKey}, this allows `''` so the ungrouped workspace key
+     * persists its collapsed and page state.
+     * @param {unknown} key - candidate key.
+     * @returns {boolean} true when `key` is a safe string.
+     */
+    function isSafeUiKey(key) {
+      return typeof key === 'string' && !UNSAFE_KEYS.has(key)
+    }
+
+    function sanitizeUiCollapsedMap(raw) {
+      if (!isPlainObject(raw)) return {}
+      const out = {}
+      for (const [key, value] of Object.entries(raw)) {
+        if (isSafeUiKey(key) && value === true) out[key] = true
+      }
+      return out
+    }
+
+    function sanitizeUiPageMap(raw) {
+      if (!isPlainObject(raw)) return {}
+      const out = {}
+      for (const [key, value] of Object.entries(raw)) {
+        if (!isSafeUiKey(key) || !Number.isInteger(value) || value <= 0) continue
+        if (value === Number.MAX_SAFE_INTEGER || value <= UI_STATE_MAX_PAGE) out[key] = value
+      }
+      return out
+    }
+
+    function sanitizeUiPriorityFilter(raw) {
+      const source = Array.isArray(raw) || raw instanceof Set ? raw : []
+      const selected = new Set()
+      for (const entry of source) {
+        const normalized = UI_PRIORITY_LEGACY[entry] ?? entry
+        if (UI_PRIORITY_LEVELS.includes(normalized)) selected.add(normalized)
+      }
+      return UI_PRIORITY_LEVELS.filter(level => selected.has(level))
+    }
+
+    function equalUiMaps(a, b) {
+      const keysA = Object.keys(a)
+      const keysB = Object.keys(b)
+      if (keysA.length !== keysB.length) return false
+      for (const key of keysA) if (a[key] !== b[key]) return false
+      return true
+    }
+
+    function equalUiArrays(a, b) {
+      if (a.length !== b.length) return false
+      for (let index = 0; index < a.length; index += 1) if (a[index] !== b[index]) return false
+      return true
+    }
+
+    function isSameUiState(a, b) {
+      return a.v === b.v
+        && a.pinnedCollapsed === b.pinnedCollapsed
+        && a.projectsCollapsed === b.projectsCollapsed
+        && a.orderBy === b.orderBy
+        && a.archivedFilter === b.archivedFilter
+        && a.groupBy === b.groupBy
+        && equalUiMaps(a.collapsed, b.collapsed)
+        && equalUiMaps(a.folderCollapsed, b.folderCollapsed)
+        && equalUiMaps(a.pages, b.pages)
+        && equalUiArrays(a.priorityFilter, b.priorityFilter)
+    }
+
+    /**
+     * Classify and sanitize persisted UI state without mutating its input.
+     * A future schema is marked read-only so an older plugin never overwrites newer
+     * data; unrecognized or corrupt values degrade safely to {@link UI_STATE_INIT}.
+     *
+     * @param {unknown} raw - persisted store value.
+     * @returns {{ mode: 'empty'|'ok'|'readonly'|'fallback', reason?: 'newer'|'unrecognized', state: object }}
+     */
+    function readUiState(raw) {
+      if (raw === undefined || raw === null || raw === UI_STATE_INIT) {
+        return { mode: 'empty', state: UI_STATE_INIT }
+      }
+      if (!isPlainObject(raw)) {
+        return { mode: 'fallback', reason: 'unrecognized', state: UI_STATE_INIT }
+      }
+      if (raw.v !== UI_STATE_SCHEMA_VERSION) {
+        return Number.isInteger(raw.v) && raw.v > UI_STATE_SCHEMA_VERSION
+          ? { mode: 'readonly', reason: 'newer', state: UI_STATE_INIT }
+          : { mode: 'fallback', reason: 'unrecognized', state: UI_STATE_INIT }
+      }
+      const state = {
+        v: UI_STATE_SCHEMA_VERSION,
+        pinnedCollapsed: raw.pinnedCollapsed === true,
+        projectsCollapsed: raw.projectsCollapsed === true,
+        collapsed: sanitizeUiCollapsedMap(raw.collapsed),
+        folderCollapsed: sanitizeUiCollapsedMap(raw.folderCollapsed),
+        pages: sanitizeUiPageMap(raw.pages),
+        orderBy: raw.orderBy === 'updated' ? 'updated' : 'manual',
+        archivedFilter: raw.archivedFilter === 'show' || raw.archivedFilter === 'only' ? raw.archivedFilter : 'default',
+        groupBy: raw.groupBy === 'priority' ? 'priority' : 'workspace',
+        priorityFilter: sanitizeUiPriorityFilter(raw.priorityFilter),
+      }
+      return {
+        mode: 'ok',
+        state: isSameUiState(state, UI_STATE_INIT) ? UI_STATE_INIT : state,
+      }
+    }
+
+    /**
+     * Immutably apply a partial UI-state update to a sanitized v1 state.
+     * Drops `false` collapse flags and invalid page entries; returns the exact input
+     * reference when the normalized result is unchanged.
+     *
+     * @param {object} state - current sanitized UI state.
+     * @param {object} patch - fields to update.
+     * @returns {object} updated UI state, or `state` when unchanged.
+     */
+    function patchUiState(state, patch) {
+      const base = isPlainObject(state) && state.v === UI_STATE_SCHEMA_VERSION
+        ? readUiState(state).state
+        : UI_STATE_INIT
+      if (!isPlainObject(patch)) return base
+      const next = {
+        v: UI_STATE_SCHEMA_VERSION,
+        pinnedCollapsed: patch.pinnedCollapsed !== undefined ? patch.pinnedCollapsed === true : base.pinnedCollapsed,
+        projectsCollapsed: patch.projectsCollapsed !== undefined ? patch.projectsCollapsed === true : base.projectsCollapsed,
+        collapsed: patch.collapsed !== undefined ? sanitizeUiCollapsedMap(patch.collapsed) : base.collapsed,
+        folderCollapsed: patch.folderCollapsed !== undefined ? sanitizeUiCollapsedMap(patch.folderCollapsed) : base.folderCollapsed,
+        pages: patch.pages !== undefined ? sanitizeUiPageMap(patch.pages) : base.pages,
+        orderBy: patch.orderBy !== undefined ? (patch.orderBy === 'updated' ? 'updated' : 'manual') : base.orderBy,
+        archivedFilter: patch.archivedFilter !== undefined
+          ? (patch.archivedFilter === 'show' || patch.archivedFilter === 'only' ? patch.archivedFilter : 'default')
+          : base.archivedFilter,
+        groupBy: patch.groupBy !== undefined ? (patch.groupBy === 'priority' ? 'priority' : 'workspace') : base.groupBy,
+        priorityFilter: patch.priorityFilter !== undefined ? sanitizeUiPriorityFilter(patch.priorityFilter) : base.priorityFilter,
+      }
+      if (isSameUiState(next, base)) return state
+      return isSameUiState(next, UI_STATE_INIT) ? UI_STATE_INIT : next
+    }
+
+    /**
+     * Remove stale workspace, virtual-folder and page keys that no longer exist.
+     * Keeps `'level:*'` collapse keys when grouping by priority.
+     *
+     * @param {object} state - current sanitized v1 UI state.
+     * @param {Iterable<string>} validWorkspaceKeys - active workspace keys (including `''` if ungrouped exists).
+     * @param {Iterable<string>} validFolderKeys - active folder section keys (`<ws>:f:<id>` / `<ws>:u`).
+     * @returns {object} pruned state, or `state` unchanged when nothing was dropped.
+     */
+    function pruneUiState(state, validWorkspaceKeys, validFolderKeys) {
+      if (!isPlainObject(state) || state.v !== UI_STATE_SCHEMA_VERSION) return state
+      const wsKeys = validWorkspaceKeys instanceof Set ? validWorkspaceKeys : new Set(validWorkspaceKeys || [])
+      const folderKeys = validFolderKeys instanceof Set ? validFolderKeys : new Set(validFolderKeys || [])
+      const collapsed = {}
+      let changed = false
+      for (const [key, value] of Object.entries(isPlainObject(state.collapsed) ? state.collapsed : {})) {
+        if (value === true && (key.startsWith('level:') || wsKeys.has(key))) collapsed[key] = true
+        else changed = true
+      }
+      const folderCollapsed = {}
+      for (const [key, value] of Object.entries(isPlainObject(state.folderCollapsed) ? state.folderCollapsed : {})) {
+        if (value === true && folderKeys.has(key)) folderCollapsed[key] = true
+        else changed = true
+      }
+      const pages = {}
+      for (const [key, value] of Object.entries(isPlainObject(state.pages) ? state.pages : {})) {
+        if ((wsKeys.has(key) || folderKeys.has(key)) && Number.isInteger(value) && value > 0) pages[key] = value
+        else changed = true
+      }
+      if (!changed) return state
+      const next = { ...state, collapsed, folderCollapsed, pages }
+      return isSameUiState(next, UI_STATE_INIT) ? UI_STATE_INIT : next
+    }
+
     // ---- end src/client/core.js ----
+
+    // ---- inlined from src/client/copy.js ----
+    /*!
+     * @pianner/dsh-session-manager — bilingual UI dictionaries (zh / en).
+     * Inlined into `client/client.js` by `scripts/build-client.mjs`.
+     * License: MIT.
+     */
+
+    const zh = {
+      'section.workspaces': '工作区',
+      'attention.title': '需要处理',
+      'attention.back': '返回列表',
+      'attention.show': '需要处理 {n}',
+      'attention.exit': '退出「需要处理」',
+      'attention.none': '没有等待你处理的会话',
+      'section.pinned': '置顶会话',
+      'section.ungrouped': '未分组',
+      'section.unmarked': '未标记',
+      'section.projects': '项目会话',
+      'action.newSession': '新建会话',
+      'action.addWorkspace': '添加工作区',
+      'sessions.expand': '展开其余 {n} 个会话',
+      'sessions.collapse': '收起',
+      'sessions.loading': '加载中…',
+      'search.aria': '会话搜索',
+      'search.placeholder': '搜索标题、ID或工作区',
+      'search.loading': '搜索中…',
+      'search.clear': '清除搜索',
+      'search.none': '没有匹配的会话',
+      'search.more': '结果较多，请细化查询',
+      'search.failed': '搜索失败：',
+      'search.local': '内容搜索未开启，仅匹配标题、ID与工作区',
+      'search.slow': '内容索引仍在准备，先显示标题、ID与工作区匹配',
+      'status.approval': '等待批准',
+      'status.planReview': '等待计划确认',
+      'status.question': '等待回答',
+      'status.running': '正在执行',
+      'status.subagents': '{n} 个子会话执行中',
+      'subagents.toggle': '{running} 个子会话执行中',
+      'subagents.list': '子会话',
+      'subagents.modelUnknown': '模型未知',
+      'subagents.running': '执行中',
+      'hover.model': '模型：{model}',
+      'effort.default': '默认强度',
+      'sa.count': '{n} 个子智能体',
+      'sa.countRunning': '{n} 个子智能体，{running} 个正在运行',
+      'sa.switcher': '切换子智能体：{title}',
+      'sa.tree': '子智能体会话',
+      'sa.loading': '正在加载子智能体…',
+      'sa.idle': '尚未加载子智能体',
+      'sa.loadError': '无法加载子智能体',
+      'sa.retry': '重试',
+      'sa.mode.external': '外部任务',
+      'sa.mode.oneShot': '一次性',
+      'sa.mode.continuable': '可继续',
+      'sa.mode.unknown': '模式未知',
+      'sa.activity.running': '正在运行',
+      'sa.activity.completed': '已完成',
+      'sa.activity.inactive': '当前未运行',
+      'sa.expand': '展开 {label} 的下级子智能体',
+      'sa.collapse': '收起 {label} 的下级子智能体',
+      'sa.openAside': '在侧边栏打开',
+      'sa.openAsideLabel': '在侧边栏打开 {label}',
+      'sa.tokens': '{value} tok',
+      'sa.duration.seconds': '{seconds}秒',
+      'sa.duration.minutes': '{minutes}分{seconds}秒',
+      'sa.duration.hours': '{hours}小时{minutes}分{seconds}秒',
+      'sa.duration.days': '{days}天{hours}小时',
+      'ws.label': '工作区：{name}',
+      'copy.name': '名称',
+      'copy.id': 'ID',
+      'copy.nameTitle': '复制子会话名称：{value}',
+      'copy.idTitle': '复制子会话 ID：{value}',
+      'copy.done': '已复制',
+      'copy.failed': '复制失败',
+      'status.subagentJobs': '{n} 个子会话的后台任务执行中',
+      'status.jobs': '{n} 个本会话的后台任务执行中',
+      'status.unread': '已完成，未读',
+      'status.idle': '空闲',
+      'mark.pinned': '已置顶',
+      'time.now': '刚刚',
+      'time.minutes': ' 分钟',
+      'time.hours': ' 小时',
+      'time.days': ' 天',
+      'time.months': ' 月',
+      'time.years': ' 年',
+      'menu.pin': '置顶会话',
+      'menu.unpin': '取消置顶',
+      'menu.rename': '重命名',
+      'menu.renameWorkspace': '重命名工作区',
+      'menu.workspace': '工作区操作',
+      'menu.fork': '分叉会话',
+      'menu.archive': '归档会话',
+      'menu.unarchive': '取消归档',
+      'menu.more': '更多操作',
+      'menu.moveUp': '上移',
+      'menu.moveDown': '下移',
+      'menu.copyId': '复制 Session ID',
+      'menu.copyCwd': '复制工作目录',
+      'menu.copyWorkspacePath': '复制工作区路径',
+      'menu.revealFinder': '在 Finder 中打开',
+      'menu.revealFiles': '在文件管理器中显示',
+      'menu.label': '会话操作',
+      'view.order': '顺序',
+      'view.orderManual': '手动顺序',
+      'view.orderUpdated': '最近活跃',
+      'view.archived': '归档',
+      'view.archivedDefault': '隐藏归档',
+      'view.archivedShow': '显示归档',
+      'view.archivedOnly': '只看归档',
+      'view.workspaceArchive': '工作区归档',
+      'view.workspaceArchiveOpen': '已归档工作区',
+      'palette.title': '命令面板',
+      'palette.open': '命令面板（⌘K）',
+      'palette.placeholder': '搜索会话，或输入命令…',
+      'palette.empty': '没有匹配项',
+      'palette.hint': '↑↓ 选择 · Enter 执行 · Esc 关闭',
+      'palette.newSession': '新建会话',
+      'palette.archivedOnly': '只看归档会话',
+      'palette.archivedHide': '隐藏归档会话',
+      'palette.archivedShow': '显示归档会话',
+      'palette.levelFilter': '只看 {level}',
+      'palette.levelClear': '清除等级过滤',
+      'palette.groupWorkspace': '按工作区分组',
+      'palette.groupPriority': '按优先级分组',
+      'view.group': '分组方式',
+      'view.groupWorkspace': '按工作区',
+      'view.groupPriority': '按优先级',
+      'view.levelFilter': '优先级筛选',
+      'view.levelClear': '清除等级筛选',
+      'view.priorityFilter': '优先级筛选',
+      'view.priorityClear': '清除优先级筛选',
+      'palette.sessions': '会话',
+      'palette.commands': '命令',
+      'palette.attention': '需要处理',
+      'palette.attentionOpen': '打开「需要处理」队列',
+      'palette.attentionClose': '关闭「需要处理」队列',
+      'palette.archiveCurrent': '归档当前会话',
+      'palette.pinCurrent': '置顶当前会话',
+      'palette.unpinCurrent': '取消置顶当前会话',
+      'palette.copyCurrentId': '复制当前会话 ID',
+      'palette.on': '已开启',
+      'filter.empty': '没有符合当前筛选的会话',
+      'filter.label': '筛选',
+      'filter.clear': '清除筛选',
+      'palette.workspaceArchive': '已归档工作区',
+      'action.archiveWorkspace': '归档工作区',
+      'action.archiveWorkspaceBlocked': '当前会话所在工作区不能归档',
+      'workspaceArchive.empty': '还没有归档的工作区',
+      'workspaceArchive.hint': '归档只从本插件的列表隐藏，会话与文件不受影响',
+      'workspaceArchive.restore': '取消归档',
+      'workspaceArchive.sessions': '{n} 个会话',
+      'workspaceArchive.confirmTitle': '归档工作区',
+      'workspaceArchive.confirmBody': '将归档工作区「{name}」及其 {n} 个会话。它们会从本插件列表中隐藏，可从「已归档工作区」恢复。',
+      'workspaceArchive.confirmActive': '其中 {n} 个会话正在运行、等待输入或未读。',
+      'workspaceArchive.confirmAction': '归档工作区',
+      'notice.workspaceArchived': '已归档工作区「{name}」，可从视图菜单的「已归档工作区」恢复',
+      'view.yield': '回到官方会话区',
+      'toggle.yield': '暂停接管',
+      'toggle.resume': '启用会话管理器',
+      'toggle.hint': '已切回官方会话区，点左下角的 ▶ 可重新启用会话管理器',
+      'bulk.archive': '归档',
+      'bulk.confirmTitle': '归档所选会话',
+      'bulk.confirmBody': '将归档 {n} 个会话。它们会从默认列表消失，可从「只看归档」恢复。',
+      'bulk.confirmAction': '归档',
+      'bulk.selectMode': '批量选择',
+      'bulk.selectModeFull': '批量选择（仅当前工作区）',
+      'bulk.moveTo': '移到子目录',
+      'bulk.all': '全选本工作区',
+      'bulk.exit': '完成',
+      'bulk.count': '已选 {n} 个',
+      'bulk.scope': '仅当前工作区',
+      'notice.filedMany': '已把 {n} 个会话移入「{name}」',
+      'notice.archiveBulkFailed': '有 {n} 个会话没能归档（可能在运行或已归档）',
+      'notice.filed': '已移入「{name}」',
+      'view.options': '视图选项',
+      'config.intro': '只调整左侧会话列表的显示密度，不改动会话、顺序、置顶、归档或任何操作。',
+      'config.indent': '层级缩进',
+      'config.indentHint': '工作区与子目录越深，起点越靠右；五档都不改变行的内容。',
+      'config.density': '行间距',
+      'config.densityHint': '相邻会话行之间的垂直间隔。',
+      'config.indent.minimal': '极紧凑',
+      'config.indent.compact': '紧凑',
+      'config.indent.standard': '标准（默认）',
+      'config.indent.roomy': '宽松',
+      'config.indent.expansive': '超宽松',
+      'config.density.compact': '紧凑',
+      'config.density.standard': '标准（默认）',
+      'config.density.roomy': '宽松',
+      'config.pageSize': '每区块默认行数',
+      'config.pageSizeHint': '超过这个行数时显示「展开其余会话」；有等待或未读会话时仍会自动多显示。',
+      'config.pageSize.5': '5 行',
+      'config.pageSize.8': '8 行',
+      'config.pageSize.12': '12 行',
+      'config.reset': '恢复默认',
+      'config.note': '设置保存在宿主设置文档里；保存后立即生效，不需要重启。',
+      'config.takeover': '接管左侧会话区',
+      'config.takeoverHint': '关闭后左侧回到官方会话区；随时可以在这里或侧栏左下角重新启用。',
+      'config.takeoverOn': '接管中',
+      'config.takeoverOff': '已回到官方会话区',
+      'config.loading': '正在读取配置…',
+      'config.unavailable': '宿主当前没有提供这份配置。',
+      'config.readonly': '当前设置文档只读。',
+      'config.save': '保存',
+      'config.saving': '保存中…',
+      'config.saveFailed': '保存未生效，请重试。',
+      'dialog.renameTitle': '重命名会话',
+      'dialog.renameWorkspaceTitle': '重命名工作区',
+      'rename.presetGone': '无法重命名：该会话的 Agent 预设「{preset}」已不在当前 profile 中，宿主无法恢复它。请恢复该预设后再试。',
+      'rename.resumeFailed': '无法重命名：宿主恢复该会话失败（详情见下方原文）。',
+      'rename.workspaceConflict': '已有同名工作区「{name}」，请换一个名称。',
+      'rename.workspaceBlank': '工作区名称不能为空，请填写一个名称。',
+      'dialog.nameLabel': '会话名称',
+      'dialog.workspaceNameLabel': '工作区名称',
+      'dialog.save': '保存',
+      'dialog.cancel': '取消',
+      'dialog.close': '关闭',
+      'notice.sessionActive': '会话仍在运行，请先停止活动再归档。',
+      'notice.failed': '会话操作失败：',
+      'notice.revealFailed': '无法打开该工作区目录',
+      'notice.pinArchived': '归档会话不能置顶，已跳过：',
+      'menu.priority': '优先级标记',
+      'priority.none': '清除标记',
+      'priority.p1': 'P1 · 最高',
+      'priority.p2': 'P2 · 较高',
+      'priority.p3': 'P3 · 普通',
+      'priority.p4': 'P4 · 参考',
+      'notice.copyFailed': '无法写入剪贴板',
+      'empty.none': '暂无会话',
+      'empty.workspace': '暂无会话，点右侧 + 新建',
+      'view.priority': '优先级视图',
+      'view.priorityExit': '退出优先级视图',
+      'bulk.selected': '已选 {n} 个',
+      'bulk.marked': '选中已标记',
+      'bulk.none': '清空选择',
+      'bulk.done': '完成',
+      'bulk.hint': '勾选会话后按 P1–P4 批量设置',
+      'bulk.select': '选择会话',
+      'priority.empty': '还没有标记优先级的会话',
+      'folders.unfiled': '未分类',
+      'folders.new': '新建子目录',
+      'folders.rename': '重命名子目录',
+      'folders.moveUp': '上移',
+      'folders.moveDown': '下移',
+      'folders.delete': '删除子目录',
+      'folders.moveTo': '移到子目录',
+      'folders.none': '未分类',
+      'folders.newHere': '新建子目录…',
+      'folders.current': '（当前）',
+      'folders.nameLabel': '子目录名称',
+      'folders.namePlaceholder': '输入名称',
+      'folders.createTitle': '新建子目录',
+      'folders.renameTitle': '重命名子目录',
+      'folders.createHint': '只用于分类，不会在磁盘创建目录。',
+      'folders.deleteTitle': '删除子目录',
+      'folders.deleteBody': '{name} 中的 {n} 个会话会回到未分类，会话本身不会被删除。',
+      'folders.deleteConfirm': '删除',
+      'folders.mark': '含需要关注的会话',
+      'folders.readonly': '子目录数据来自更新版本，当前只读。',
+      'folders.error.empty': '名称不能为空',
+      'folders.error.tooLong': '名称过长（最多 40 个字符）',
+      'folders.error.invalid': '名称包含不可用字符',
+      'folders.error.duplicate': '已有同名子目录',
+      'folders.error.reserved': '该名称保留给内置视图',
+      'folders.error.max': '每个工作区最多 20 个子目录',
+      'folders.error.failed': '子目录操作失败，请重试',
+    }
+
+    const en = {
+      'section.workspaces': 'Workspaces',
+      'attention.title': 'Needs you',
+      'attention.back': 'Back to list',
+      'attention.show': 'Needs you {n}',
+      'attention.exit': 'Leave “needs you”',
+      'attention.none': 'Nothing is waiting on you',
+      'section.pinned': 'Pinned',
+      'section.unmarked': 'Unlabelled',
+      'section.ungrouped': 'Ungrouped',
+      'section.projects': 'Project sessions',
+      'action.newSession': 'New session',
+      'action.addWorkspace': 'Add workspace',
+      'sessions.expand': 'Show {n} more sessions',
+      'sessions.collapse': 'Collapse',
+      'sessions.loading': 'Loading…',
+      'search.aria': 'Session search',
+      'search.placeholder': 'Search title, ID, or workspace',
+      'search.loading': 'Searching…',
+      'search.clear': 'Clear search',
+      'search.none': 'No matching sessions',
+      'search.more': 'More results — refine your query',
+      'search.failed': 'Search failed: ',
+      'search.local': 'Content search is off — matching titles, IDs, and workspaces only',
+      'search.slow': 'Content index is still warming up — showing title, ID, and workspace matches first',
+      'status.approval': 'Waiting for approval',
+      'status.planReview': 'Waiting for plan review',
+      'status.question': 'Waiting for an answer',
+      'status.running': 'Running',
+      'status.subagents': '{n} subagent(s) running',
+      'subagents.toggle': '{running} subagent(s) running',
+      'subagents.list': 'Subagents',
+      'subagents.modelUnknown': 'model unknown',
+      'subagents.running': 'running',
+      'hover.model': 'Model: {model}',
+      'effort.default': 'default effort',
+      'sa.count': '{n} subagents',
+      'sa.countRunning': '{n} subagents, {running} running',
+      'sa.switcher': 'Switch subagent: {title}',
+      'sa.tree': 'Subagent sessions',
+      'sa.loading': 'Loading subagents…',
+      'sa.idle': 'Subagents not loaded yet',
+      'sa.loadError': 'Unable to load subagents',
+      'sa.retry': 'Retry',
+      'sa.mode.external': 'external',
+      'sa.mode.oneShot': 'one-shot',
+      'sa.mode.continuable': 'continuable',
+      'sa.mode.unknown': 'mode unknown',
+      'sa.activity.running': 'running',
+      'sa.activity.completed': 'completed',
+      'sa.activity.inactive': 'not running',
+      'sa.expand': 'Expand subagents of {label}',
+      'sa.collapse': 'Collapse subagents of {label}',
+      'sa.openAside': 'Open in sidebar',
+      'sa.openAsideLabel': 'Open {label} in sidebar',
+      'sa.tokens': '{value} tok',
+      'sa.duration.seconds': '{seconds}s',
+      'sa.duration.minutes': '{minutes}m {seconds}s',
+      'sa.duration.hours': '{hours}h {minutes}m {seconds}s',
+      'sa.duration.days': '{days}d {hours}h',
+      'ws.label': 'Workspace: {name}',
+      'copy.name': 'Name',
+      'copy.id': 'ID',
+      'copy.nameTitle': 'Copy subagent name: {value}',
+      'copy.idTitle': 'Copy subagent ID: {value}',
+      'copy.done': 'Copied',
+      'copy.failed': 'Copy failed',
+      'status.subagentJobs': '{n} background job(s) from subagents',
+      'status.jobs': '{n} background job(s) of this session',
+      'status.unread': 'Finished, unread',
+      'status.idle': 'Idle',
+      'mark.pinned': 'Pinned',
+      'time.now': 'now',
+      'time.minutes': 'm',
+      'time.hours': 'h',
+      'time.days': 'd',
+      'time.months': 'mo',
+      'time.years': 'y',
+      'menu.pin': 'Pin session',
+      'menu.unpin': 'Unpin session',
+      'menu.rename': 'Rename',
+      'menu.renameWorkspace': 'Rename workspace',
+      'menu.workspace': 'Workspace actions',
+      'menu.fork': 'Fork session',
+      'menu.archive': 'Archive session',
+      'menu.unarchive': 'Unarchive session',
+      'menu.more': 'More actions',
+      'menu.moveUp': 'Move up',
+      'menu.moveDown': 'Move down',
+      'menu.copyId': 'Copy session ID',
+      'menu.copyCwd': 'Copy working directory',
+      'menu.copyWorkspacePath': 'Copy workspace path',
+      'menu.revealFinder': 'Show in Finder',
+      'menu.revealFiles': 'Reveal in file manager',
+      'menu.label': 'Session actions',
+      'view.order': 'Order',
+      'view.orderManual': 'Manual order',
+      'view.orderUpdated': 'Recent activity',
+      'view.archived': 'Archived',
+      'view.archivedDefault': 'Hide archived',
+      'view.archivedShow': 'Show archived',
+      'view.archivedOnly': 'Archived only',
+      'view.workspaceArchive': 'Workspace archive',
+      'view.workspaceArchiveOpen': 'Archived workspaces',
+      'palette.title': 'Command palette',
+      'palette.open': 'Command palette (⌘K)',
+      'palette.placeholder': 'Search sessions or type a command…',
+      'palette.empty': 'Nothing matches',
+      'palette.hint': '↑↓ to move · Enter to run · Esc to close',
+      'palette.newSession': 'New session',
+      'palette.archivedOnly': 'Archived sessions only',
+      'palette.archivedHide': 'Hide archived sessions',
+      'palette.archivedShow': 'Show archived sessions',
+      'palette.levelFilter': 'Only {level}',
+      'palette.levelClear': 'Clear level filter',
+      'palette.groupWorkspace': 'Group by workspace',
+      'palette.groupPriority': 'Group by priority',
+      'view.group': 'Group by',
+      'view.groupWorkspace': 'By workspace',
+      'view.groupPriority': 'By priority',
+      'view.levelFilter': 'Filter by priority',
+      'view.levelClear': 'Clear level filter',
+      'view.priorityFilter': 'Filter by priority',
+      'view.priorityClear': 'Clear priority filter',
+      'palette.sessions': 'Sessions',
+      'palette.commands': 'Commands',
+      'palette.attention': 'Needs attention',
+      'palette.attentionOpen': 'Open “needs you” queue',
+      'palette.attentionClose': 'Close “needs you” queue',
+      'palette.archiveCurrent': 'Archive current session',
+      'palette.pinCurrent': 'Pin current session',
+      'palette.unpinCurrent': 'Unpin current session',
+      'palette.copyCurrentId': 'Copy current session ID',
+      'palette.on': 'On',
+      'filter.empty': 'No session matches the current filters',
+      'filter.label': 'Filters',
+      'filter.clear': 'Clear filters',
+      'palette.workspaceArchive': 'Archived workspaces',
+      'action.archiveWorkspace': 'Archive workspace',
+      'action.archiveWorkspaceBlocked': 'The current session keeps its workspace visible',
+      'workspaceArchive.empty': 'No archived workspace yet',
+      'workspaceArchive.hint': 'Archiving only hides the group in this plugin; sessions and files stay untouched',
+      'workspaceArchive.restore': 'Restore',
+      'workspaceArchive.sessions': '{n} sessions',
+      'workspaceArchive.confirmTitle': 'Archive workspace',
+      'workspaceArchive.confirmBody': 'Archive workspace "{name}" and its {n} sessions. They will be hidden from this plugin list and can be restored from "Archived workspaces".',
+      'workspaceArchive.confirmActive': '{n} of them are running, waiting for input, or unread.',
+      'workspaceArchive.confirmAction': 'Archive workspace',
+      'notice.workspaceArchived': 'Archived workspace "{name}". Restore it from "Archived workspaces" in the view menu.',
+      'view.yield': 'Back to the shipped session list',
+      'toggle.yield': 'Pause takeover',
+      'toggle.resume': 'Enable session manager',
+      'toggle.hint': 'Back on the shipped session list. Press ▶ at the bottom left to enable the session manager again.',
+      'bulk.archive': 'Archive',
+      'bulk.confirmTitle': 'Archive selected sessions',
+      'bulk.confirmBody': 'Archiving {n} sessions. They leave the default list and stay recoverable under "archived only".',
+      'bulk.confirmAction': 'Archive',
+      'bulk.selectMode': 'Select sessions',
+      'bulk.selectModeFull': 'Select sessions (this workspace only)',
+      'bulk.moveTo': 'Move to folder',
+      'bulk.all': 'Select all here',
+      'bulk.exit': 'Done',
+      'bulk.count': '{n} selected',
+      'bulk.scope': 'This workspace only',
+      'notice.filedMany': 'Filed {n} sessions into “{name}”',
+      'notice.archiveBulkFailed': '{n} sessions could not be archived (running or already archived)',
+      'notice.filed': 'Filed into “{name}”',
+      'view.options': 'View options',
+      'config.intro': 'Adjusts display density in the left session list only. Sessions, order, pins, archive and every action stay unchanged.',
+      'config.indent': 'Hierarchy indent',
+      'config.indentHint': 'Deeper workspaces and folders start further right; no option changes a row’s contents.',
+      'config.density': 'Row spacing',
+      'config.densityHint': 'Vertical gap between adjacent session rows.',
+      'config.indent.minimal': 'Minimal',
+      'config.indent.compact': 'Compact',
+      'config.indent.standard': 'Standard (default)',
+      'config.indent.roomy': 'Roomy',
+      'config.indent.expansive': 'Expansive',
+      'config.density.compact': 'Compact',
+      'config.density.standard': 'Standard (default)',
+      'config.density.roomy': 'Roomy',
+      'config.pageSize': 'Rows per block',
+      'config.pageSizeHint': 'Show “show N more” past this many rows; waiting or unread sessions still raise the block automatically.',
+      'config.pageSize.5': '5 rows',
+      'config.pageSize.8': '8 rows',
+      'config.pageSize.12': '12 rows',
+      'config.reset': 'Reset to default',
+      'config.note': 'Saved in the host settings document; applies immediately, no restart needed.',
+      'config.takeover': 'Take over the sidebar list',
+      'config.takeoverHint': 'Turning it off restores the shipped list; re-enable it here or from the sidebar foot.',
+      'config.takeoverOn': 'Taken over',
+      'config.takeoverOff': 'Shipped list restored',
+      'config.loading': 'Reading configuration…',
+      'config.unavailable': 'The host does not serve this configuration.',
+      'config.readonly': 'This settings document is read-only.',
+      'config.save': 'Save',
+      'config.saving': 'Saving…',
+      'config.saveFailed': 'The save did not apply; try again.',
+      'dialog.renameTitle': 'Rename session',
+      'dialog.renameWorkspaceTitle': 'Rename workspace',
+      'rename.presetGone': 'Cannot rename: this session records agent preset “{preset}”, which this profile no longer mounts, so the host cannot resume it. Restore the preset and try again.',
+      'rename.resumeFailed': 'Cannot rename: the host failed to resume this session (details below).',
+      'rename.workspaceConflict': 'A workspace named “{name}” already exists. Pick another name.',
+      'rename.workspaceBlank': 'A workspace name cannot be blank.',
+      'dialog.nameLabel': 'Session name',
+      'dialog.workspaceNameLabel': 'Workspace name',
+      'dialog.save': 'Save',
+      'dialog.cancel': 'Cancel',
+      'dialog.close': 'Close',
+      'notice.sessionActive': 'The session is still running; stop its activity before archiving.',
+      'notice.failed': 'Session action failed: ',
+      'notice.revealFailed': 'Could not open the workspace directory',
+      'notice.pinArchived': 'An archived session cannot be pinned; skipped: ',
+      'menu.priority': 'Priority label',
+      'priority.none': 'Clear label',
+      'priority.p1': 'P1 · highest',
+      'priority.p2': 'P2 · high',
+      'priority.p3': 'P3 · normal',
+      'priority.p4': 'P4 · reference',
+      'notice.copyFailed': 'Could not write to the clipboard',
+      'empty.none': 'No sessions',
+      'empty.workspace': 'No sessions yet — press + to start one',
+      'view.priority': 'Priority view',
+      'view.priorityExit': 'Leave priority view',
+      'bulk.selected': '{n} selected',
+      'bulk.marked': 'Select labelled',
+      'bulk.none': 'Clear selection',
+      'bulk.done': 'Done',
+      'bulk.hint': 'Tick sessions, then pick P1–P4 to label them in bulk',
+      'bulk.select': 'Select session',
+      'priority.empty': 'No session carries a priority yet',
+      'folders.unfiled': 'Unfiled',
+      'folders.new': 'New subfolder',
+      'folders.rename': 'Rename subfolder',
+      'folders.moveUp': 'Move up',
+      'folders.moveDown': 'Move down',
+      'folders.delete': 'Delete subfolder',
+      'folders.moveTo': 'Move to subfolder',
+      'folders.none': 'Unfiled',
+      'folders.newHere': 'New subfolder…',
+      'folders.current': '(current)',
+      'folders.nameLabel': 'Subfolder name',
+      'folders.namePlaceholder': 'Enter a name',
+      'folders.createTitle': 'New subfolder',
+      'folders.renameTitle': 'Rename subfolder',
+      'folders.createHint': 'Only groups sessions; no folder is created on disk.',
+      'folders.deleteTitle': 'Delete subfolder',
+      'folders.deleteBody': 'The {n} session(s) in {name} will move to Unfiled; the sessions themselves are not deleted.',
+      'folders.deleteConfirm': 'Delete',
+      'folders.mark': 'Contains sessions needing attention',
+      'folders.readonly': 'Folder data comes from a newer version; read-only.',
+      'folders.error.empty': 'Name cannot be empty',
+      'folders.error.tooLong': 'Name is too long (max 40 characters)',
+      'folders.error.invalid': 'Name contains invalid characters',
+      'folders.error.duplicate': 'A subfolder with this name already exists',
+      'folders.error.reserved': 'This name is reserved for a built-in view',
+      'folders.error.max': 'A workspace can have at most 20 subfolders',
+      'folders.error.failed': 'Subfolder action failed; try again',
+    }
+
+    // ---- end src/client/copy.js ----
+
+    // ---- inlined from src/client/styles.js ----
+    /*!
+     * @pianner/dsh-session-manager — region stylesheet.
+     * Inlined into `client/client.js` by `scripts/build-client.mjs`.
+     * License: MIT.
+     */
+
+    const css = `
+    /* Typography and metrics follow the shipped browsing rows (ui-workspace
+     * Rows.module.css / WorkspaceBrowser.module.css) so the region reads as part
+     * of the shell rather than as a plugin: 32px rows, a 16x20 leading cell, a
+     * 14px/20px title, a 10px/16px trailing time and the same radius tokens. */
+    .dsm-region{display:flex;flex-direction:column;flex:1;min-height:0;overflow:hidden;-webkit-app-region:no-drag}
+    .dsm-head{display:flex;align-items:center;gap:2px;flex:none;padding:0 8px;height:36px}
+    .dsm-head-label{flex:none;max-width:45%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:14px;line-height:20px;font-weight:600;color:var(--dsw-alias-label-primary);padding-inline-start:4px}
+    .dsm-head-spacer{flex:1}
+    .dsm-head-attention{display:inline-flex;align-items:center;gap:4px;flex:none;box-sizing:border-box;height:24px;padding:0 7px;border:0;border-radius:var(--dsw-radius-sm);background:color-mix(in srgb,var(--dsw-alias-state-business-primary) 14%,transparent);color:var(--dsw-alias-state-business-primary);font:inherit;font-size:11px;line-height:16px;font-weight:600;cursor:pointer}
+    .dsm-head-attention:hover{background:color-mix(in srgb,var(--dsw-alias-state-business-primary) 22%,transparent)}
+    .dsm-head-attention:focus-visible{outline:2px solid var(--dsw-alias-focus-ring);outline-offset:-2px}
+    .dsm-head-attention[data-pending='true']{background:color-mix(in srgb,var(--dsw-alias-state-warn-primary) 16%,transparent);color:var(--dsw-alias-state-warn-primary)}
+    .dsm-head-attention[data-pending='true']:hover{background:color-mix(in srgb,var(--dsw-alias-state-warn-primary) 24%,transparent)}
+    .dsm-head-attention[data-active='true']{background:var(--dsw-alias-state-business-primary);color:var(--dsw-alias-label-primary-inverted)}
+    .dsm-head-attention-count{font-variant-numeric:tabular-nums}
+    .dsm-active-filters{display:flex;align-items:center;gap:4px;flex:none;box-sizing:border-box;padding:0 8px 6px;overflow-x:auto;scrollbar-width:none}
+    .dsm-active-filters::-webkit-scrollbar{display:none}
+    .dsm-chip{display:inline-flex;align-items:center;gap:4px;flex:none;box-sizing:border-box;height:22px;padding:0 8px;border:1px solid var(--dsw-alias-border-l2);border-radius:11px;background:transparent;color:var(--dsw-alias-label-secondary);font-size:11px;line-height:20px;white-space:nowrap;cursor:pointer}
+    .dsm-chip:hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}
+    .dsm-chip:focus-visible{outline:2px solid var(--dsw-alias-focus-ring);outline-offset:-1px}
+    .dsm-chip[data-active='true']{border-color:transparent;background:var(--dsw-alias-state-business-primary);color:var(--dsw-alias-label-primary-inverted)}
+    .dsm-chip-count{font-variant-numeric:tabular-nums;opacity:.85}
+    .dsm-chip-clear{padding:0 6px;border-style:dashed}
+    .dsm-takeover{display:inline-flex;align-items:center;justify-content:center;box-sizing:border-box;width:28px;height:28px;flex:none;padding:0;border:0;border-radius:var(--dsw-radius-sm);background:transparent;color:var(--dsw-alias-label-secondary);cursor:pointer}
+    .dsm-takeover:hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}
+    .dsm-takeover:focus-visible{outline:2px solid var(--dsw-alias-focus-ring);outline-offset:-2px}
+    .dsm-takeover-seat{display:flex;flex-direction:column;align-items:center;flex:none;width:100%;min-width:0;padding:0 4px;box-sizing:border-box}
+    .dsm-takeover[data-wide='true']{width:100%;justify-content:flex-start;gap:6px;padding:0 8px;border-radius:var(--dsw-radius-md)}
+    .dsm-takeover-label{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:13px;line-height:18px;text-align:left}
+    .dsm-head-action{position:relative;display:inline-flex;align-items:center;justify-content:center;box-sizing:border-box;width:26px;height:26px;flex:0 0 26px;padding:0;border:0;border-radius:var(--dsw-radius-sm);background:transparent;color:var(--dsw-alias-label-secondary);cursor:pointer}
+    .dsm-head-action:hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}
+    .dsm-head-action:focus-visible{outline:2px solid var(--dsw-alias-focus-ring);outline-offset:-2px}
+    .dsm-head-action[data-filtered='true']::after{content:'';position:absolute;top:4px;right:4px;width:5px;height:5px;border-radius:50%;background:var(--dsw-alias-state-business-primary)}
+    .dsm-body{flex:1;min-height:0;overflow-y:auto;padding:0 8px 8px}
+    .dsm-queue-head{position:sticky;top:0;z-index:2;display:flex;align-items:center;justify-content:space-between;gap:8px;box-sizing:border-box;height:32px;padding:0 8px;margin-bottom:4px;border-bottom:1px solid var(--dsw-alias-border-l1);background:var(--dsw-alias-bg-layer-2)}
+    .dsm-queue-title{font-size:12px;line-height:18px;font-weight:600;color:var(--dsw-alias-label-primary);font-variant-numeric:tabular-nums}
+    .dsm-queue-back{box-sizing:border-box;height:22px;padding:0 8px;border:1px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-xs);background:transparent;color:var(--dsw-alias-label-secondary);font:inherit;font-size:11px;line-height:20px;cursor:pointer}
+    .dsm-queue-back:hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}
+    .dsm-list{display:flex;flex-direction:column;gap:var(--dsm-list-gap,2px)}
+    .dsm-folder-body{display:flex;flex-direction:column;gap:var(--dsm-list-gap,2px)}
+    .dsm-folder-count{flex:none;font-size:11px;line-height:16px;color:var(--dsw-alias-label-tertiary);font-variant-numeric:tabular-nums}
+    .dsm-folder-mark{flex:none;width:6px;height:6px;border-radius:50%;background:var(--dsw-alias-state-business-primary)}
+    /* Blue already means drag/drop and selection in this region; a folder that
+       holds a session waiting on the operator uses the waiting colour. */
+    .dsm-folder-mark[data-tone='pending']{background:var(--dsw-alias-state-warn-primary)}
+    .dsm-folder-group{margin:1px 0 3px;position:relative}
+    .dsm-folder-group[data-dsm-folder-side='before'] .dsm-folder-row{box-shadow:inset 0 2px 0 var(--dsw-alias-state-business-primary)}
+    .dsm-folder-group[data-dsm-folder-side='after'] .dsm-folder-row{box-shadow:inset 0 -2px 0 var(--dsw-alias-state-business-primary)}
+    .dsm-folder-group[data-dsm-drop='true'] .dsm-folder-row{background:color-mix(in srgb,var(--dsw-alias-state-business-primary) 14%,transparent);border-radius:var(--dsw-radius-sm);outline:1px dashed var(--dsw-alias-state-business-primary);outline-offset:-1px}
+    .dsm-folder-row{display:flex;align-items:center;height:28px;padding:0 4px}
+    .dsm-folder-header{display:flex;align-items:center;flex:1;min-width:0;height:28px;padding:0 8px;padding-inline-start:var(--dsm-indent-folder,44px);border:0;border-radius:var(--dsw-radius-sm);background:transparent;color:var(--dsw-alias-label-secondary);font:inherit;font-size:14px;line-height:20px;font-weight:400;text-align:left;cursor:pointer}
+    .dsm-folder-header:hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-secondary)}
+    .dsm-folder-header:focus-visible{outline:2px solid var(--dsw-alias-focus-ring);outline-offset:-2px}
+    .dsm-folder-label{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+    .dsm-folder-row .dsm-folder-count{margin-inline-start:6px}
+    .dsm-folder-action{display:inline-flex;align-items:center;justify-content:center;box-sizing:border-box;width:24px;height:20px;flex:0 0 24px;margin-right:4px;padding:0;border:0;border-radius:var(--dsw-radius-sm);background:transparent;color:var(--dsw-alias-label-tertiary);opacity:0;cursor:pointer}
+    .dsm-folder-row:hover .dsm-folder-action,.dsm-folder-row:focus-within .dsm-folder-action{opacity:1}
+    .dsm-folder-action:hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}
+    .dsm-dialog-hint{margin:8px 0 0;color:var(--dsw-alias-label-tertiary);font-size:12px;line-height:18px}
+    .dsm-dialog-body{margin:0;color:var(--dsw-alias-label-secondary);font-size:13px;line-height:20px}
+    .dsm-dialog-error{margin:8px 0 0;color:var(--dsw-alias-state-error-primary);font-size:12px;line-height:18px}
+    /* The plugin page's appearance form. The Plugins page draws the bundle title,
+     * icon and save frame; these rules only lay out the two option groups. */
+    .dsm-config-root{display:flex;flex-direction:column;gap:16px}
+    .dsm-config-intro{margin:0;font-size:13px;line-height:20px;color:var(--dsw-alias-label-secondary)}
+    .dsm-config-group{display:flex;flex-direction:column;gap:4px}
+    .dsm-config-label{font-size:13px;line-height:20px;font-weight:600;color:var(--dsw-alias-label-primary)}
+    .dsm-config-hint{margin:0;color:var(--dsw-alias-label-tertiary);font-size:12px;line-height:18px}
+    .dsm-config-options{display:flex;flex-wrap:wrap;gap:6px;margin-top:2px}
+    .dsm-config-option{display:inline-flex;align-items:center;gap:6px;box-sizing:border-box;height:28px;padding:0 10px;border:1px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-sm);color:var(--dsw-alias-label-primary);font:inherit;font-size:12px;line-height:18px;cursor:pointer}
+    .dsm-config-option[data-checked='true']{border-color:var(--dsw-alias-state-business-primary);background:color-mix(in srgb,var(--dsw-alias-state-business-primary) 10%,transparent)}
+    .dsm-config-option input{margin:0;accent-color:var(--dsw-alias-state-business-primary)}
+    .dsm-config-reset{align-self:flex-start;box-sizing:border-box;height:26px;padding:0 8px;border:1px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-sm);background:transparent;color:var(--dsw-alias-label-primary);font:inherit;font-size:12px;line-height:18px;cursor:pointer}
+    .dsm-config-reset:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}
+    .dsm-config-reset:disabled{color:var(--dsw-alias-label-tertiary);border-color:var(--dsw-alias-border-l1);cursor:default}
+    .dsm-config-note{margin:0;font-size:12px;line-height:18px;color:var(--dsw-alias-label-tertiary)}
+    .dsm-danger{color:var(--dsw-alias-state-error-primary)}
+    .dsm-group{margin-bottom:4px;position:relative}
+    .dsm-group[data-drop="before"]::before,.dsm-group[data-drop="after"]::after{content:"";position:absolute;z-index:6;left:2px;right:2px;height:2px;border-radius:1px;background:var(--dsw-alias-state-business-primary)}
+    .dsm-group[data-drop="before"]::before{top:-1px}
+    .dsm-group[data-drop="after"]::after{bottom:-1px}
+    .dsm-group[data-dragging="true"]{opacity:.45}
+    /* A section header stays while its own block scrolls past: the sidebar fill is
+     * opaque so rows travel underneath it instead of through it. */
+    /* Fixed sections are headings, not rows: a 32px band on the raised surface, so
+     * they never read as another workspace directory. */
+    .dsm-heading-row,.dsm-project-header{position:sticky;top:0;z-index:1;display:flex;align-items:center;box-sizing:border-box;height:32px;background:var(--dsw-alias-bg-layer-2);border-bottom:1px solid var(--dsw-alias-border-l1)}
+    .dsm-heading-header{display:flex;align-items:center;flex:1;min-width:0;height:32px;padding:0 8px;border:0;background:transparent;color:var(--dsw-alias-label-secondary);font:inherit;text-align:left;cursor:pointer}
+    .dsm-heading-header:hover{background:var(--dsw-alias-interactive-bg-hover)}
+    .dsm-heading-header:focus-visible{outline:2px solid var(--dsw-alias-focus-ring);outline-offset:-2px}
+    .dsm-heading-label{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:14px;line-height:20px;font-weight:600;color:var(--dsw-alias-label-secondary)}
+    .dsm-heading-count{flex:none;font-size:11px;line-height:16px;color:var(--dsw-alias-label-tertiary);font-variant-numeric:tabular-nums}
+    .dsm-workspace-action{margin-right:4px}
+    .dsm-section-row{position:sticky;top:0;z-index:2;display:flex;align-items:center;height:32px;background:var(--dsw-specific-sidebar-fill)}
+    /* macOS: the sidebar is window vibrancy and the host makes its own fill
+     * transparent there, so a themed opaque fill reads as a foreign slab. Mirror
+     * the host's own treatment — a faint wash of the label ink sitting in the
+     * glass — and blur the rows that travel underneath. */
+    [data-platform='darwin'] .dsm-heading-row,[data-platform='darwin'] .dsm-project-header,[data-platform='darwin'] .dsm-section-row,[data-platform='darwin'] .dsm-queue-head{background:color-mix(in srgb,var(--dsw-alias-label-primary) 6%,transparent);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px)}
+    .dsm-workspace-action{display:inline-flex;align-items:center;justify-content:center;box-sizing:border-box;width:24px;height:20px;flex:0 0 24px;margin-right:4px;padding:0;border:0;border-radius:var(--dsw-radius-sm);background:transparent;color:var(--dsw-alias-label-tertiary);opacity:1;cursor:pointer}
+    .dsm-workspace-action:hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}
+    /* The workspace menu is the discoverable route to renaming a workspace, so it
+     * keeps a readable resting opacity instead of appearing only on hover. */
+    .dsm-workspace-menu{opacity:.72}
+    /* A workspace with no session yet: the header above owns the create seat, this
+     * line is what tells the reader the block is empty rather than broken. */
+    .dsm-empty-row{padding:2px 8px 8px 32px;font-size:12px;line-height:18px;color:var(--dsw-alias-label-tertiary)}
+    /* Two seats per workspace row, both lit at rest: the menu and the create seat.
+     * Every other workspace action lives in the menu, so no invisible seat can eat
+     * the name width. */
+    .dsm-workspace-start{margin-left:4px}
+    .dsm-section-header{display:flex;align-items:center;flex:1;min-width:0;height:32px;touch-action:none;padding:0 8px;padding-inline-start:var(--dsm-indent-section,20px);border:0;border-radius:var(--dsw-radius-md);background:transparent;color:var(--dsw-alias-label-primary);font:inherit;text-align:left;cursor:pointer}
+    .dsm-section-header:hover{background:var(--dsw-alias-interactive-bg-hover)}
+    .dsm-section-label{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:14px;line-height:20px;font-weight:600;margin:0 6px 0 4px}
+    .dsm-section-count{flex:none;font-size:11px;line-height:16px;color:var(--dsw-alias-label-tertiary);font-variant-numeric:tabular-nums}
+    .dsm-chevron{flex:none;display:inline-flex;align-items:center;justify-content:center;width:14px;color:var(--dsw-alias-label-tertiary)}
+    /* The 16x20 leading cell the shipped rows use for a status dot or a folder. */
+    .dsm-slot{flex:none;display:inline-flex;align-items:center;justify-content:center;width:16px;height:20px;color:var(--dsw-alias-label-tertiary)}
+    /* Priority ink is one accent hue in four weights — solid for the top rank, fading
+     * tints below, grey for the lowest. Status keeps red/amber/green/neutral to
+     * itself, so a chip can never be read as a state. */
+    .dsm-priority{flex:none;margin-left:4px;padding:0 4px;border-radius:var(--dsw-radius-xs);font-size:10px;line-height:14px;font-weight:600;letter-spacing:.02em;color:var(--dsw-alias-state-business-primary);background:color-mix(in srgb,currentColor 22%,transparent)}
+    .dsm-priority[data-level="p1"]{color:var(--dsw-alias-label-primary-inverted);background:var(--dsw-alias-state-business-primary)}
+    .dsm-priority[data-level="p2"]{background:color-mix(in srgb,currentColor 45%,transparent)}
+    .dsm-priority[data-level="p3"]{background:color-mix(in srgb,currentColor 22%,transparent)}
+    .dsm-priority[data-level="p4"]{color:var(--dsw-alias-label-secondary);background:color-mix(in srgb,currentColor 10%,transparent)}
+    .dsm-head-action[data-active="true"]{color:var(--dsw-alias-state-business-primary)}
+    .dsm-bulk{position:sticky;top:0;z-index:4;display:flex;flex-wrap:wrap;align-items:center;gap:4px 6px;padding:6px 8px;border-bottom:1px solid var(--dsw-alias-border-l1);background:var(--dsw-alias-bg-layer-2)}
+    .dsm-bulk-count{flex:none;font-size:11px;line-height:16px;color:var(--dsw-alias-label-secondary);font-variant-numeric:tabular-nums}
+    .dsm-bulk-actions{display:flex;flex-wrap:wrap;align-items:center;gap:4px;margin-left:auto}
+    .dsm-bulk-action{box-sizing:border-box;height:22px;padding:0 6px;border:1px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-xs);background:transparent;color:var(--dsw-alias-label-primary);font:inherit;font-size:11px;line-height:20px;cursor:pointer}
+    .dsm-bulk-action:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover)}
+    .dsm-bulk-action:disabled{color:var(--dsw-alias-label-tertiary);cursor:default;opacity:.6}
+    .dsm-bulk-sep{flex:none;width:1px;height:14px;margin:0 2px;background:var(--dsw-alias-border-l1)}
+    .dsm-bulk-secondary{border-color:transparent;color:var(--dsw-alias-label-secondary)}
+    .dsm-bulk-secondary:hover:not(:disabled){color:var(--dsw-alias-label-primary)}
+    .dsm-bulk-action[data-level="p1"]{border-color:var(--dsw-alias-state-business-primary);color:var(--dsw-alias-state-business-primary)}
+    .dsm-bulk-action[data-level="p4"]{color:var(--dsw-alias-label-secondary)}
+    .dsm-bulk-hint{flex:1 0 100%;font-size:10px;line-height:14px;color:var(--dsw-alias-label-tertiary)}
+    .dsm-select{display:inline-flex;align-items:center;justify-content:center;flex:none;width:20px;height:20px;margin-right:2px;cursor:pointer}
+    .dsm-select-box{width:13px;height:13px;margin:0;accent-color:var(--dsw-alias-state-business-primary);cursor:pointer}
+    .dsm-attn-badge{display:inline-flex;align-items:center;justify-content:center;min-width:15px;height:15px;margin-inline-start:2px;padding:0 3px;border-radius:7px;font-size:10px;line-height:15px;font-weight:600;font-variant-numeric:tabular-nums;color:var(--dsw-alias-label-primary-inverted);background:var(--dsw-alias-state-business-primary)}
+    .dsm-row:has(.dsm-select-box:checked){background:var(--dsw-alias-interactive-bg-hover)}
+    .dsm-pin{flex:none;display:inline-flex;align-items:center;justify-content:center;width:16px;height:20px;margin-left:6px;color:var(--dsw-alias-label-caption)}
+    .dsm-row[data-flat="true"]{padding-inline-start:var(--dsm-indent-flat,14px)}
+    .dsm-row[data-stacked="true"]{height:auto;min-height:48px;padding-top:4px;padding-bottom:4px;contain-intrinsic-size:auto 48px}
+    .dsm-stack{display:flex;flex-direction:column;justify-content:center;flex:1;min-width:0;margin:0 6px 0 4px}
+    .dsm-stack-main{display:flex;align-items:center;gap:4px;min-width:0}
+    .dsm-stack-main .dsm-title{flex:1;margin:0}
+    .dsm-stack-sub{display:flex;align-items:center;gap:6px;min-width:0;margin-top:1px}
+    .dsm-stack-sub .dsm-snippet{max-width:60%}
+    .dsm-stack-sub .dsm-workspace{flex:none;max-width:40%}
+    .dsm-folder-group .dsm-row{padding-inline-start:var(--dsm-indent-folder-row,48px)}
+    .dsm-row{content-visibility:auto;contain-intrinsic-size:auto 32px;position:relative;display:flex;align-items:center;box-sizing:border-box;width:100%;height:32px;gap:0;padding:0 8px;padding-inline-start:var(--dsm-indent-row,32px);border-radius:var(--dsw-radius-md);color:var(--dsw-alias-label-primary);cursor:pointer;user-select:none;-webkit-user-drag:none;touch-action:none}
+    .dsm-row:hover{background:var(--dsw-alias-interactive-bg-hover)}
+    .dsm-row[data-current="true"]{background:var(--dsw-alias-interactive-bg-hover)}
+    .dsm-row[data-archived="true"]{opacity:.6}
+    /* In the archived-only view every row is archived: dimming them all reads as
+       a disabled list rather than as a state marker. */
+    .dsm-body[data-filter="only"] .dsm-row[data-archived="true"]{opacity:1}
+    .dsm-row[data-dragging="true"]{opacity:.45}
+    .dsm-row[data-drop="before"]{box-shadow:inset 0 2px 0 0 var(--dsw-alias-state-business-primary)}
+    .dsm-row[data-drop="after"]{box-shadow:inset 0 -2px 0 0 var(--dsw-alias-state-business-primary)}
+    .dsm-dot-slot{display:inline-flex;align-items:center;justify-content:center;flex:none;width:16px;height:20px;position:relative}
+    /* The painted dot is 10px inside a 16x20 cell; the overlay grows the hover /
+       click target to the full row height without moving a single pixel of layout. */
+    .dsm-dot-slot::after{content:'';position:absolute;inset:-6px -2px}
+    /* Running must read as active at row scale. The shipped StateDot paints the
+       ongoing spinner in label-tertiary, which collapses into the neutral idle step
+       sitting in the same column; tint the shipped glyph with the accent this region
+       already uses for selection and drop targets. */
+    .dsm-dot-slot [data-state='ongoing']{color:var(--dsw-alias-state-business-primary);filter:drop-shadow(0 0 2px color-mix(in srgb,currentColor 60%,transparent))}
+    .dsm-dot-slot svg[data-state='ongoing']{width:16px;height:16px}
+    .dsm-dot-slot svg[data-state='ongoing'] circle{stroke-width:2.5}
+    .dsm-dot-slot svg[data-state='ongoing'] circle:first-of-type{opacity:.4}
+    .dsm-dot-slot svg[data-state='ongoing'] *{animation-duration:1.15s}
+    .dsm-title{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:left;font-size:14px;line-height:20px;margin:0 6px 0 4px}
+    .dsm-hit{background:color-mix(in srgb,var(--dsw-alias-state-business-primary) 18%,transparent);border-radius:2px;color:inherit;font-weight:600}
+    .dsm-row[data-unread="true"] .dsm-title{font-weight:600}
+    .dsm-workspace{flex:none;max-width:30%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px;line-height:20px;color:var(--dsw-alias-label-tertiary)}
+    .dsm-snippet{flex:0 1 auto;max-width:45%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px;line-height:20px;color:var(--dsw-alias-label-tertiary)}
+    .dsm-subs{flex:none;margin-left:4px;padding:0 5px;border:0;border-radius:var(--dsw-radius-xs);font:inherit;font-size:10px;line-height:16px;font-variant-numeric:tabular-nums;color:var(--dsw-alias-label-secondary);background:color-mix(in srgb,currentColor 12%,transparent);cursor:pointer}
+    .dsm-subs[data-running="true"]{color:var(--dsw-alias-state-business-primary)}
+    .dsm-subs:focus-visible{outline:2px solid var(--dsw-alias-state-business-primary);outline-offset:1px}
+    .dsm-subs-list{display:flex;flex-direction:column;margin:0 0 2px 22px;padding-left:8px;border-left:1px solid var(--dsw-alias-border-l2)}
+    .dsm-sub{display:flex;align-items:center;gap:6px;min-width:0;padding:2px 6px;border-radius:var(--dsw-radius-sm);font-size:12px;line-height:18px;cursor:pointer}
+    .dsm-sub:hover,.dsm-sub:focus-visible{background:var(--dsw-alias-interactive-bg-hover,color-mix(in srgb,currentColor 8%,transparent));outline:none}
+    .dsm-sub[data-current="true"]{background:color-mix(in srgb,var(--dsw-alias-state-business-primary) 14%,transparent)}
+    .dsm-sub-dot{flex:none;width:6px;height:6px;border-radius:50%;background:var(--dsw-alias-label-quaternary,var(--dsw-alias-label-tertiary))}
+    .dsm-sub[data-running="true"] .dsm-sub-dot{background:var(--dsw-alias-state-business-primary)}
+    .dsm-sub-label{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+    .dsm-sub-model{flex:none;max-width:55%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:11px;color:var(--dsw-alias-label-tertiary);font-variant-numeric:tabular-nums}
+    .dsm-sa-root{position:relative;display:inline-flex;align-items:center;gap:10px;min-width:0}
+    .dsm-sa-root-switcher{margin-left:6px}
+    .dsm-sa-trigger,.dsm-sa-switcher{display:inline-flex;align-items:center;gap:4px;min-height:28px;padding:3px 2px;border:0;border-radius:var(--dsw-radius-sm);background:transparent;color:var(--dsw-alias-label-tertiary);font:inherit;font-size:12px;line-height:18px;cursor:pointer}
+    .dsm-sa-trigger:hover,.dsm-sa-trigger:focus-visible{color:var(--dsw-alias-label-primary);outline:none}
+    .dsm-sa-trigger-icon{position:relative;display:inline-flex;align-items:center;justify-content:center;width:14px;height:14px}
+    .dsm-sa-trigger-icon>svg:first-child{display:none}
+    .dsm-sa-trigger-icon[data-running="false"]>svg:first-child{display:block}
+    .dsm-sa-switcher{min-width:0;max-width:244px;font-size:14px;line-height:20px;font-weight:500;color:var(--dsw-alias-label-primary)}
+    .dsm-sa-switcher[data-ancestor="true"]{font-weight:400;color:var(--dsw-alias-label-tertiary)}
+    .dsm-sa-switcher-title{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+    .dsm-sa-panel{position:fixed;z-index:100;box-sizing:border-box;display:flex;flex-direction:column;padding:6px;overflow:hidden;border-radius:var(--dsw-radius-xl,12px);border:0.5px solid var(--dsw-alias-border-l1);background:var(--dsw-alias-bg-layer-2,var(--dsw-alias-bg-layer-1));box-shadow:var(--dsw-elevation-prominent);outline:none}
+    .dsm-sa-body{display:flex;flex-direction:column;min-height:0;overflow:auto}
+    .dsm-sa-node{position:relative;min-width:0}
+    .dsm-sa-row{position:relative;display:flex;align-items:flex-start;gap:4px;width:100%;box-sizing:border-box;padding:0 2px;border-radius:var(--dsw-radius-md);color:var(--dsw-alias-label-primary);font-size:12px;line-height:17px;cursor:pointer;outline:none}
+    .dsm-sa-row[aria-disabled="true"]{cursor:default}
+    .dsm-sa-click{display:flex;flex:1;align-items:flex-start;gap:7px;min-width:0;padding:4px 6px;border-radius:var(--dsw-radius-md)}
+    .dsm-sa-row:hover>.dsm-sa-click,.dsm-sa-row:focus-visible>.dsm-sa-click{background:var(--dsw-alias-interactive-bg-hover,color-mix(in srgb,currentColor 8%,transparent))}
+    .dsm-sa-dot{display:inline-flex;flex:none;align-items:center;justify-content:center;width:14px;height:17px}
+    .dsm-sa-disclosure,.dsm-sa-disclosure-space{flex:none;width:14px;height:27px}
+    .dsm-sa-disclosure{display:inline-flex;align-items:center;justify-content:center;padding:0;border:0;background:transparent;color:var(--dsw-alias-label-tertiary);cursor:pointer}
+    .dsm-sa-disclosure svg{transition:transform 120ms ease}
+    .dsm-sa-disclosure[data-open="true"] svg{transform:rotate(90deg)}
+    .dsm-sa-content{display:flex;flex:1;flex-direction:column;gap:1px;min-width:0}
+    .dsm-sa-label{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:13px}
+    .dsm-sa-label[data-current="true"]{font-weight:500}
+    .dsm-sa-meta{display:flex;align-items:center;gap:5px;min-width:0;color:var(--dsw-alias-label-tertiary)}
+    .dsm-sa-name{flex:none;max-width:45%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+    .dsm-sa-sep{flex:none}
+    .dsm-sa-model-name{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--dsw-alias-label-secondary);font-size:11px;font-variant-numeric:tabular-nums}
+    .dsm-sa-model-name[data-unknown="true"]{color:var(--dsw-alias-label-tertiary)}
+    .dsm-sa-title{display:flex;align-items:center;gap:6px;min-width:0}
+    .dsm-sa-copies{display:none;flex:none;gap:2px}
+    .dsm-sa-row:hover .dsm-sa-copies,.dsm-sa-row:focus-within .dsm-sa-copies{display:inline-flex}
+    .dsm-sa-metrics{display:grid;grid-template-rows:17px 15px;flex:none;color:var(--dsw-alias-label-tertiary);font-size:10px;line-height:15px;font-variant-numeric:tabular-nums;text-align:right;white-space:nowrap}
+    .dsm-sa-metrics>span:first-child{line-height:17px}
+    .dsm-sa-side{box-sizing:border-box;flex:none;width:28px;height:28px;margin:-1px -4px 0 0}
+    .dsm-sa-side[data-current="true"]{display:grid;place-items:center;color:var(--dsw-alias-label-primary)}
+    .dsm-sa-aside{display:inline-flex;align-items:center;justify-content:center;padding:6px;border:0;border-radius:var(--dsw-radius-sm);background:transparent;color:var(--dsw-alias-label-tertiary);cursor:pointer}
+    .dsm-sa-aside:hover,.dsm-sa-aside:focus-visible{background:var(--dsw-alias-interactive-bg-hover,color-mix(in srgb,currentColor 10%,transparent));color:var(--dsw-alias-label-primary);outline:none}
+    .dsm-sa-children{position:relative;margin-left:16px;padding-left:3px;border-left:0.5px solid var(--dsw-alias-border-l3,var(--dsw-alias-border-l2))}
+    .dsm-sa-notice{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:8px 10px;color:var(--dsw-alias-label-tertiary);font-size:11px;line-height:16px}
+    .dsm-sa-notice[data-error="true"]{color:var(--dsw-alias-state-error-primary)}
+    .dsm-sa-retry{padding:3px 5px;border:0;border-radius:var(--dsw-radius-sm);background:transparent;color:inherit;font:inherit;cursor:pointer}
+    @container (max-width:460px){.dsm-sa-count{display:none}.dsm-sa-trigger{width:28px;height:28px;padding:0;justify-content:center}.dsm-sa-trigger-icon>svg:first-child{display:block}.dsm-sa-trigger-icon>:not(:first-child){position:absolute;right:-3px;top:-3px;transform:scale(.6)}.dsm-model-badge-name,.dsm-ws-badge-name{display:none}}
+    .dsm-ws-badge{display:inline-flex;align-items:center;gap:4px;max-width:200px;min-width:0;padding:0 2px;color:var(--dsw-alias-label-tertiary);font-size:12px;line-height:18px;cursor:default}
+    .dsm-ws-badge-name{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+    .dsm-model-badge{display:inline-flex;align-items:center;gap:5px;max-width:260px;min-width:0;padding:0 2px;color:var(--dsw-alias-label-tertiary);font-size:12px;line-height:18px}
+    .dsm-model-badge-name{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+    .dsm-effort{padding:0 5px;border-radius:var(--dsw-radius-xs);font-size:11px;line-height:16px;color:var(--dsw-alias-state-business-primary);background:color-mix(in srgb,currentColor 16%,transparent);flex:none;white-space:nowrap}
+    .dsm-effort[data-default="true"]{color:var(--dsw-alias-label-tertiary)}
+    .dsm-copy{flex:none;padding:0 4px;border:0;border-radius:var(--dsw-radius-xs);font:inherit;font-size:10px;line-height:16px;color:var(--dsw-alias-label-tertiary);background:transparent;cursor:pointer}
+    .dsm-sub .dsm-copy{visibility:hidden}
+    .dsm-sub:hover .dsm-copy,.dsm-sub:focus-within .dsm-copy{visibility:visible}
+    .dsm-copy:hover,.dsm-copy:focus-visible{color:var(--dsw-alias-label-primary);background:color-mix(in srgb,currentColor 12%,transparent);outline:none}
+    .dsm-copy[data-state="done"]{color:var(--dsw-alias-state-business-primary)}
+    .dsm-copy[data-state="failed"]{color:var(--dsw-alias-state-error-primary)}
+    .dsm-time{flex:none;margin-left:6px;text-align:right;white-space:nowrap;font-size:10px;line-height:16px;font-variant-numeric:tabular-nums;color:var(--dsw-alias-label-tertiary)}
+    .dsm-row[data-current="true"] .dsm-time,.dsm-row:hover .dsm-time{color:color-mix(in srgb,var(--dsw-alias-label-primary) 85%,transparent)}
+    .dsm-action{display:none;align-items:center;justify-content:center;box-sizing:border-box;width:24px;height:20px;flex:0 0 24px;margin-left:4px;padding:0;border:0;border-radius:var(--dsw-radius-sm);background:transparent;color:var(--dsw-alias-label-tertiary);opacity:0;cursor:pointer;font:inherit;font-size:13px}
+    /* Hover hands the trailing cell to the actions, exactly like the shipped rows:
+     * the time and the pin marker step aside instead of competing with them. The
+     * exception is a slot carrying a state label (waiting for approval / plan review
+     * / an answer): that text is the only place a waiting row spells the state out,
+     * so it stays put while the pointer is in the row. */
+    .dsm-row:hover .dsm-time:not([data-status-label="true"]),.dsm-row:focus-within .dsm-time:not([data-status-label="true"]),
+    .dsm-row:hover .dsm-pin,.dsm-row:focus-within .dsm-pin{display:none}
+    .dsm-row:hover .dsm-action,.dsm-row:focus-within .dsm-action,.dsm-action[aria-expanded="true"]{display:inline-flex;opacity:1}
+    .dsm-row:focus-visible,.dsm-action:focus-visible,.dsm-section-header:focus-visible{outline:2px solid var(--dsw-alias-focus-ring);outline-offset:-2px}
+    .dsm-overflow{display:block;width:100%;height:28px;padding:0 12px;padding-inline-start:var(--dsm-indent-overflow,52px);border:0;border-radius:var(--dsw-radius-sm);background:transparent;color:var(--dsw-alias-label-tertiary);font:inherit;font-size:12px;line-height:18px;text-align:left;cursor:pointer}
+    .dsm-overflow:hover{background:transparent;color:var(--dsw-alias-label-secondary)}
+    .dsm-empty{display:flex;flex-direction:column;gap:8px;padding:16px 12px;text-align:center;font-size:13px;line-height:20px;color:var(--dsw-alias-label-tertiary)}
+    .dsm-empty-action{align-self:center;padding:0;border:0;background:none;font:inherit;font-size:13px;line-height:20px;color:var(--dsw-alias-link);cursor:pointer}
+    .dsm-archive-row{display:flex;align-items:center;gap:8px;box-sizing:border-box;height:32px;padding:0 8px 0 28px;border-radius:var(--dsw-radius-sm);color:var(--dsw-alias-label-primary)}
+    .dsm-archive-row:hover{background:var(--dsw-alias-interactive-bg-hover)}
+    .dsm-archive-row[data-orphan='true'] .dsm-archive-label{color:var(--dsw-alias-label-tertiary);font-style:italic}
+    .dsm-archive-label{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:13px}
+    .dsm-archive-count{flex:none;font-size:11px;color:var(--dsw-alias-label-tertiary)}
+    .dsm-archive-restore{flex:none;height:22px;padding:0 8px;border:1px solid var(--dsw-alias-border-l1);border-radius:var(--dsw-radius-xs);background:transparent;color:var(--dsw-alias-label-secondary);font-size:11px;line-height:20px;cursor:pointer}
+    .dsm-archive-restore:hover{color:var(--dsw-alias-label-primary);border-color:var(--dsw-alias-border-l3)}
+    .dsm-archive-hint{margin-top:4px;font-size:11px;line-height:16px;color:var(--dsw-alias-label-quaternary)}
+    .dsm-palette{display:flex;flex-direction:column;gap:6px}
+    .dsm-palette-input{height:34px;padding:0 10px;border:1px solid var(--dsw-alias-border-l1);border-radius:var(--dsw-radius-sm);background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-primary);font-size:13px}
+    .dsm-palette-input:focus{outline:none;border-color:var(--dsw-alias-focus-ring)}
+    .dsm-palette-list{display:flex;flex-direction:column;gap:2px;max-height:360px;overflow:auto;overscroll-behavior:contain}
+    .dsm-palette-item{display:flex;align-items:center;gap:8px;flex:none;box-sizing:border-box;min-height:30px;padding:0 8px;border:0;border-radius:var(--dsw-radius-xs);background:transparent;color:var(--dsw-alias-label-primary);font-size:13px;line-height:18px;text-align:left;cursor:pointer}
+    .dsm-palette-item[data-active='true']{background:var(--dsw-alias-interactive-bg-hover);box-shadow:inset 2px 0 0 var(--dsw-alias-state-business-primary)}
+    .dsm-palette-section{flex:none;margin:6px 0 2px;padding:0 8px;font-size:10px;line-height:14px;letter-spacing:.04em;color:var(--dsw-alias-label-quaternary)}
+    .dsm-palette-label{flex:1;min-width:6ch;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+    .dsm-palette-hint{max-width:46%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+    .dsm-palette-hint{flex:none;margin-left:auto;font-size:11px;color:var(--dsw-alias-label-tertiary)}
+    .dsm-palette-meta{font-size:11px;line-height:16px;color:var(--dsw-alias-label-quaternary)}
+    .dsm-confirm-body{margin:0 0 12px;font-size:13px;line-height:20px;color:var(--dsw-alias-label-secondary)}
+    .dsm-confirm-actions{display:flex;justify-content:flex-end;gap:8px}
+    .dsm-confirm-cancel,.dsm-confirm-danger{height:28px;padding:0 12px;border-radius:var(--dsw-radius-sm);font-size:12px;cursor:pointer}
+    .dsm-confirm-cancel{border:1px solid var(--dsw-alias-border-l1);background:transparent;color:var(--dsw-alias-label-secondary)}
+    .dsm-confirm-danger{border:1px solid transparent;background:var(--dsw-alias-state-warn-primary);color:var(--dsw-alias-label-primary-inverted)}
+    .dsm-rename-form{display:grid;gap:12px}
+    .dsm-dialog-detail{margin-top:4px;font-size:11px;line-height:16px;color:var(--dsw-alias-label-tertiary);word-break:break-word}
+    .dsm-rename-input{box-sizing:border-box;width:100%;padding:6px 8px;font:inherit;font-size:14px;font-weight:400;line-height:22px;color:var(--dsw-alias-label-primary);background:transparent;border:1px solid var(--dsw-alias-border-l4);border-radius:var(--dsw-radius-lg)}
+    .dsm-dialog-actions{display:flex;justify-content:flex-end;gap:8px}
+    .dsm-dialog-actions button{font:inherit;font-size:13px;padding:4px 12px;cursor:pointer}
+    .dsm-visually-hidden{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+    `
+
+    // ---- end src/client/styles.js ----
 
     /*!
      * @pianner/dsh-session-manager — client body.
@@ -2125,6 +3161,33 @@ window.__ModuleLoader__.load({
         return observable(ARCHIVED_WORKSPACES_INIT)
       }
     }
+
+    /** Namespaced key for persisted sidebar UI state (collapse, paging, view prefs). */
+    const UI_STATE_KEY = 'dsh-plugin:dsh-session-manager:ui-state'
+
+    /**
+     * Persisted sidebar UI state store, degrading to an in-memory store when
+     * `dsh-client-store` is unavailable.
+     * @param {Function} require - the module loader's resolve function.
+     * @returns {object} the versioned UI-state store.
+     */
+    function uiStateStore(require) {
+      try {
+        const { createSnapshotStore } = require('@deepseek-ai/dsh-client-store')
+        return createSnapshotStore(UI_STATE_INIT, { persist: { name: UI_STATE_KEY } })
+      } catch {
+        return observable(UI_STATE_INIT)
+      }
+    }
+
+    const NOOP_SCROLLER = Object.freeze({ bindScrollerRef: () => {} })
+    function useNoopSectionScroller() { return NOOP_SCROLLER }
+    const NOOP_CONTEXT_MENU = Object.freeze({ getTriggerProps: (_target, handlers = {}) => handlers })
+    function useNoopContextMenu() { return NOOP_CONTEXT_MENU }
+    const FALLBACK_UI_STATE_STORE = Object.freeze({
+      getSnapshot: () => UI_STATE_INIT,
+      subscribe: () => () => {},
+    })
 
     /** Plugin row id whose Host Config the settings form edits. */
     const CONFIG_ID = 'dsh-session-manager'
@@ -2418,834 +3481,6 @@ window.__ModuleLoader__.load({
     /** Attribute marker every owned style element carries, so cleanup can find it. */
     const STYLE_MARKER = 'data-dsh-session-manager'
 
-    /** Copy used by the region. Params are `{n}` placeholders. */
-    /* ------------------------------------------------------------------ *
-     * Copy — one dictionary per shipped language.
-     * ------------------------------------------------------------------ */
-
-    const zh = {
-      'section.workspaces': '工作区',
-      'attention.show': '需要处理 {n}',
-      'attention.exit': '退出「需要处理」',
-      'attention.none': '没有等待你处理的会话',
-      'section.pinned': '置顶会话',
-      'section.ungrouped': '未分组',
-      'section.unmarked': '未标记',
-      'section.projects': '项目会话',
-      'action.newSession': '新建会话',
-      'action.addWorkspace': '添加工作区',
-      'sessions.expand': '展开其余 {n} 个会话',
-      'sessions.collapse': '收起',
-      'sessions.loading': '加载中…',
-      'search.aria': '会话搜索',
-      'search.placeholder': '搜索标题、ID或工作区',
-      'search.loading': '搜索中…',
-      'search.clear': '清除搜索',
-      'search.none': '没有匹配的会话',
-      'search.more': '结果较多，请细化查询',
-      'search.failed': '搜索失败：',
-      'search.local': '内容搜索未开启，仅匹配标题、ID与工作区',
-      'search.slow': '内容索引仍在准备，先显示标题、ID与工作区匹配',
-      'status.approval': '等待批准',
-      'status.planReview': '等待计划确认',
-      'status.question': '等待回答',
-      'status.running': '正在执行',
-      'status.subagents': '{n} 个子会话执行中',
-      'subagents.toggle': '{running} 个子会话执行中',
-      'subagents.list': '子会话',
-      'subagents.modelUnknown': '模型未知',
-      'subagents.running': '执行中',
-      'hover.model': '模型：{model}',
-      'effort.default': '默认强度',
-      'sa.count': '{n} 个子智能体',
-      'sa.countRunning': '{n} 个子智能体，{running} 个正在运行',
-      'sa.switcher': '切换子智能体：{title}',
-      'sa.tree': '子智能体会话',
-      'sa.loading': '正在加载子智能体…',
-      'sa.idle': '尚未加载子智能体',
-      'sa.loadError': '无法加载子智能体',
-      'sa.retry': '重试',
-      'sa.mode.external': '外部任务',
-      'sa.mode.oneShot': '一次性',
-      'sa.mode.continuable': '可继续',
-      'sa.mode.unknown': '模式未知',
-      'sa.activity.running': '正在运行',
-      'sa.activity.completed': '已完成',
-      'sa.activity.inactive': '当前未运行',
-      'sa.expand': '展开 {label} 的下级子智能体',
-      'sa.collapse': '收起 {label} 的下级子智能体',
-      'sa.openAside': '在侧边栏打开',
-      'sa.openAsideLabel': '在侧边栏打开 {label}',
-      'sa.tokens': '{value} tok',
-      'sa.duration.seconds': '{seconds}秒',
-      'sa.duration.minutes': '{minutes}分{seconds}秒',
-      'sa.duration.hours': '{hours}小时{minutes}分{seconds}秒',
-      'sa.duration.days': '{days}天{hours}小时',
-      'ws.label': '工作区：{name}',
-      'copy.name': '名称',
-      'copy.id': 'ID',
-      'copy.nameTitle': '复制子会话名称：{value}',
-      'copy.idTitle': '复制子会话 ID：{value}',
-      'copy.done': '已复制',
-      'copy.failed': '复制失败',
-      'status.subagentJobs': '{n} 个子会话的后台任务执行中',
-      'status.jobs': '{n} 个本会话的后台任务执行中',
-      'status.unread': '已完成，未读',
-      'status.idle': '空闲',
-      'mark.pinned': '已置顶',
-      'time.now': '刚刚',
-      'time.minutes': ' 分钟',
-      'time.hours': ' 小时',
-      'time.days': ' 天',
-      'time.months': ' 月',
-      'time.years': ' 年',
-      'menu.pin': '置顶会话',
-      'menu.unpin': '取消置顶',
-      'menu.rename': '重命名',
-      'menu.renameWorkspace': '重命名工作区',
-      'menu.workspace': '工作区操作',
-      'menu.fork': '分叉会话',
-      'menu.archive': '归档会话',
-      'menu.unarchive': '取消归档',
-      'menu.more': '更多操作',
-      'menu.moveUp': '上移',
-      'menu.moveDown': '下移',
-      'menu.copyId': '复制 Session ID',
-      'menu.copyCwd': '复制工作目录',
-      'menu.copyWorkspacePath': '复制工作区路径',
-      'menu.revealFinder': '在 Finder 中打开',
-      'menu.revealFiles': '在文件管理器中显示',
-      'menu.label': '会话操作',
-      'view.order': '顺序',
-      'view.orderManual': '手动顺序',
-      'view.orderUpdated': '最近活跃',
-      'view.archived': '归档',
-      'view.archivedDefault': '隐藏归档',
-      'view.archivedShow': '显示归档',
-      'view.archivedOnly': '只看归档',
-      'view.workspaceArchive': '工作区归档',
-      'view.workspaceArchiveOpen': '已归档工作区',
-      'palette.title': '命令面板',
-      'palette.open': '命令面板（⌘K）',
-      'palette.placeholder': '搜索会话，或输入命令…',
-      'palette.empty': '没有匹配项',
-      'palette.hint': '↑↓ 选择 · Enter 执行 · Esc 关闭',
-      'palette.newSession': '新建会话',
-      'palette.archivedOnly': '只看归档会话',
-      'palette.archivedHide': '隐藏归档会话',
-      'palette.archivedShow': '显示归档会话',
-      'palette.levelFilter': '只看 {level}',
-      'palette.levelClear': '清除等级过滤',
-      'palette.groupWorkspace': '按工作区分组',
-      'palette.groupPriority': '按优先级分组',
-      'view.group': '分组方式',
-      'view.groupWorkspace': '按工作区',
-      'view.groupPriority': '按优先级',
-      'view.levelFilter': '优先级筛选',
-      'view.levelClear': '清除等级筛选',
-      'palette.sessions': '会话',
-      'palette.commands': '命令',
-      'palette.attention': '需要处理',
-      'palette.archiveCurrent': '归档当前会话',
-      'palette.pinCurrent': '置顶当前会话',
-      'palette.unpinCurrent': '取消置顶当前会话',
-      'palette.copyCurrentId': '复制当前会话 ID',
-      'palette.on': '已开启',
-      'filter.empty': '没有符合当前筛选的会话',
-      'filter.label': '筛选',
-      'filter.clear': '清除筛选',
-      'palette.workspaceArchive': '已归档工作区',
-      'action.archiveWorkspace': '归档工作区',
-      'action.archiveWorkspaceBlocked': '当前会话所在工作区不能归档',
-      'workspaceArchive.empty': '还没有归档的工作区',
-      'workspaceArchive.hint': '归档只从本插件的列表隐藏，会话与文件不受影响',
-      'workspaceArchive.restore': '取消归档',
-      'workspaceArchive.sessions': '{n} 个会话',
-      'workspaceArchive.confirmTitle': '归档工作区',
-      'workspaceArchive.confirmBody': '将归档工作区「{name}」及其 {n} 个会话。它们会从本插件列表中隐藏，可从「已归档工作区」恢复。',
-      'workspaceArchive.confirmActive': '其中 {n} 个会话正在运行、等待输入或未读。',
-      'workspaceArchive.confirmAction': '归档工作区',
-      'notice.workspaceArchived': '已归档工作区「{name}」，可从视图菜单的「已归档工作区」恢复',
-      'view.yield': '回到官方会话区',
-      'toggle.yield': '暂停接管，回到官方会话区',
-      'toggle.resume': '启用会话管理器',
-      'toggle.hint': '已切回官方会话区，点左下角的 ▶ 可重新启用会话管理器',
-      'bulk.archive': '归档',
-      'bulk.confirmTitle': '归档所选会话',
-      'bulk.confirmBody': '将归档 {n} 个会话。它们会从默认列表消失，可从「只看归档」恢复。',
-      'bulk.confirmAction': '归档',
-      'bulk.selectMode': '批量选择',
-      'bulk.selectModeFull': '批量选择（仅当前工作区）',
-      'bulk.moveTo': '移到子目录',
-      'bulk.all': '全选本工作区',
-      'bulk.exit': '完成',
-      'bulk.count': '已选 {n} 个',
-      'bulk.scope': '仅当前工作区',
-      'notice.filedMany': '已把 {n} 个会话移入「{name}」',
-      'notice.archiveBulkFailed': '有 {n} 个会话没能归档（可能在运行或已归档）',
-      'notice.filed': '已移入「{name}」',
-      'view.options': '视图选项',
-      'config.intro': '只调整左侧会话列表的显示密度，不改动会话、顺序、置顶、归档或任何操作。',
-      'config.indent': '层级缩进',
-      'config.indentHint': '工作区与子目录越深，起点越靠右；五档都不改变行的内容。',
-      'config.density': '行间距',
-      'config.densityHint': '相邻会话行之间的垂直间隔。',
-      'config.indent.minimal': '极紧凑',
-      'config.indent.compact': '紧凑',
-      'config.indent.standard': '标准（默认）',
-      'config.indent.roomy': '宽松',
-      'config.indent.expansive': '超宽松',
-      'config.density.compact': '紧凑',
-      'config.density.standard': '标准（默认）',
-      'config.density.roomy': '宽松',
-      'config.pageSize': '每区块默认行数',
-      'config.pageSizeHint': '超过这个行数时显示「展开其余会话」；有等待或未读会话时仍会自动多显示。',
-      'config.pageSize.5': '5 行',
-      'config.pageSize.8': '8 行',
-      'config.pageSize.12': '12 行',
-      'config.reset': '恢复默认',
-      'config.note': '设置保存在宿主设置文档里；保存后立即生效，不需要重启。',
-      'config.takeover': '接管左侧会话区',
-      'config.takeoverHint': '关闭后左侧回到官方会话区；随时可以在这里或侧栏左下角重新启用。',
-      'config.takeoverOn': '接管中',
-      'config.takeoverOff': '已回到官方会话区',
-      'config.loading': '正在读取配置…',
-      'config.unavailable': '宿主当前没有提供这份配置。',
-      'config.readonly': '当前设置文档只读。',
-      'config.save': '保存',
-      'config.saving': '保存中…',
-      'config.saveFailed': '保存未生效，请重试。',
-      'dialog.renameTitle': '重命名会话',
-      'dialog.renameWorkspaceTitle': '重命名工作区',
-      'rename.presetGone': '无法重命名：该会话的 Agent 预设「{preset}」已不在当前 profile 中，宿主无法恢复它。请恢复该预设后再试。',
-      'rename.resumeFailed': '无法重命名：宿主恢复该会话失败（详情见下方原文）。',
-      'rename.workspaceConflict': '已有同名工作区「{name}」，请换一个名称。',
-      'rename.workspaceBlank': '工作区名称不能为空，请填写一个名称。',
-      'dialog.nameLabel': '会话名称',
-      'dialog.workspaceNameLabel': '工作区名称',
-      'dialog.save': '保存',
-      'dialog.cancel': '取消',
-      'dialog.close': '关闭',
-      'notice.sessionActive': '会话仍在运行，请先停止活动再归档。',
-      'notice.failed': '会话操作失败：',
-      'notice.revealFailed': '无法打开该工作区目录',
-      'notice.pinArchived': '归档会话不能置顶，已跳过：',
-      'menu.priority': '优先级标记',
-      'priority.none': '清除标记',
-      'priority.p1': 'P1 · 最高',
-      'priority.p2': 'P2 · 较高',
-      'priority.p3': 'P3 · 普通',
-      'priority.p4': 'P4 · 参考',
-      'notice.copyFailed': '无法写入剪贴板',
-      'empty.none': '暂无会话',
-      'empty.workspace': '暂无会话，点右侧 + 新建',
-      'view.priority': '优先级视图',
-      'view.priorityExit': '退出优先级视图',
-      'bulk.selected': '已选 {n} 个',
-      'bulk.marked': '选中已标记',
-      'bulk.none': '清空选择',
-      'bulk.done': '完成',
-      'bulk.hint': '勾选会话后按 P1–P4 批量设置',
-      'bulk.select': '选择会话',
-      'priority.empty': '还没有标记优先级的会话',
-      'folders.unfiled': '未分类',
-      'folders.new': '新建子目录',
-      'folders.rename': '重命名子目录',
-      'folders.moveUp': '上移',
-      'folders.moveDown': '下移',
-      'folders.delete': '删除子目录',
-      'folders.moveTo': '移到子目录',
-      'folders.none': '未分类',
-      'folders.newHere': '新建子目录…',
-      'folders.current': '（当前）',
-      'folders.nameLabel': '子目录名称',
-      'folders.namePlaceholder': '输入名称',
-      'folders.createTitle': '新建子目录',
-      'folders.renameTitle': '重命名子目录',
-      'folders.createHint': '只用于分类，不会在磁盘创建目录。',
-      'folders.deleteTitle': '删除子目录',
-      'folders.deleteBody': '{name} 中的 {n} 个会话会回到未分类，会话本身不会被删除。',
-      'folders.deleteConfirm': '删除',
-      'folders.mark': '含需要关注的会话',
-      'folders.readonly': '子目录数据来自更新版本，当前只读。',
-      'folders.error.empty': '名称不能为空',
-      'folders.error.tooLong': '名称过长（最多 40 个字符）',
-      'folders.error.invalid': '名称包含不可用字符',
-      'folders.error.duplicate': '已有同名子目录',
-      'folders.error.reserved': '该名称保留给内置视图',
-      'folders.error.max': '每个工作区最多 20 个子目录',
-      'folders.error.failed': '子目录操作失败，请重试',
-    }
-
-    const en = {
-      'section.workspaces': 'Workspaces',
-      'attention.show': 'Needs you {n}',
-      'attention.exit': 'Leave “needs you”',
-      'attention.none': 'Nothing is waiting on you',
-      'section.pinned': 'Pinned',
-      'section.unmarked': 'Unlabelled',
-      'section.ungrouped': 'Ungrouped',
-      'section.projects': 'Project sessions',
-      'action.newSession': 'New session',
-      'action.addWorkspace': 'Add workspace',
-      'sessions.expand': 'Show {n} more sessions',
-      'sessions.collapse': 'Collapse',
-      'sessions.loading': 'Loading…',
-      'search.aria': 'Session search',
-      'search.placeholder': 'Search title, ID, or workspace',
-      'search.loading': 'Searching…',
-      'search.clear': 'Clear search',
-      'search.none': 'No matching sessions',
-      'search.more': 'More results — refine your query',
-      'search.failed': 'Search failed: ',
-      'search.local': 'Content search is off — matching titles, IDs, and workspaces only',
-      'search.slow': 'Content index is still warming up — showing title, ID, and workspace matches first',
-      'status.approval': 'Waiting for approval',
-      'status.planReview': 'Waiting for plan review',
-      'status.question': 'Waiting for an answer',
-      'status.running': 'Running',
-      'status.subagents': '{n} subagent(s) running',
-      'subagents.toggle': '{running} subagent(s) running',
-      'subagents.list': 'Subagents',
-      'subagents.modelUnknown': 'model unknown',
-      'subagents.running': 'running',
-      'hover.model': 'Model: {model}',
-      'effort.default': 'default effort',
-      'sa.count': '{n} subagents',
-      'sa.countRunning': '{n} subagents, {running} running',
-      'sa.switcher': 'Switch subagent: {title}',
-      'sa.tree': 'Subagent sessions',
-      'sa.loading': 'Loading subagents…',
-      'sa.idle': 'Subagents not loaded yet',
-      'sa.loadError': 'Unable to load subagents',
-      'sa.retry': 'Retry',
-      'sa.mode.external': 'external',
-      'sa.mode.oneShot': 'one-shot',
-      'sa.mode.continuable': 'continuable',
-      'sa.mode.unknown': 'mode unknown',
-      'sa.activity.running': 'running',
-      'sa.activity.completed': 'completed',
-      'sa.activity.inactive': 'not running',
-      'sa.expand': 'Expand subagents of {label}',
-      'sa.collapse': 'Collapse subagents of {label}',
-      'sa.openAside': 'Open in sidebar',
-      'sa.openAsideLabel': 'Open {label} in sidebar',
-      'sa.tokens': '{value} tok',
-      'sa.duration.seconds': '{seconds}s',
-      'sa.duration.minutes': '{minutes}m {seconds}s',
-      'sa.duration.hours': '{hours}h {minutes}m {seconds}s',
-      'sa.duration.days': '{days}d {hours}h',
-      'ws.label': 'Workspace: {name}',
-      'copy.name': 'Name',
-      'copy.id': 'ID',
-      'copy.nameTitle': 'Copy subagent name: {value}',
-      'copy.idTitle': 'Copy subagent ID: {value}',
-      'copy.done': 'Copied',
-      'copy.failed': 'Copy failed',
-      'status.subagentJobs': '{n} background job(s) from subagents',
-      'status.jobs': '{n} background job(s) of this session',
-      'status.unread': 'Finished, unread',
-      'status.idle': 'Idle',
-      'mark.pinned': 'Pinned',
-      'time.now': 'now',
-      'time.minutes': 'm',
-      'time.hours': 'h',
-      'time.days': 'd',
-      'time.months': 'mo',
-      'time.years': 'y',
-      'menu.pin': 'Pin session',
-      'menu.unpin': 'Unpin session',
-      'menu.rename': 'Rename',
-      'menu.renameWorkspace': 'Rename workspace',
-      'menu.workspace': 'Workspace actions',
-      'menu.fork': 'Fork session',
-      'menu.archive': 'Archive session',
-      'menu.unarchive': 'Unarchive session',
-      'menu.more': 'More actions',
-      'menu.moveUp': 'Move up',
-      'menu.moveDown': 'Move down',
-      'menu.copyId': 'Copy session ID',
-      'menu.copyCwd': 'Copy working directory',
-      'menu.copyWorkspacePath': 'Copy workspace path',
-      'menu.revealFinder': 'Show in Finder',
-      'menu.revealFiles': 'Reveal in file manager',
-      'menu.label': 'Session actions',
-      'view.order': 'Order',
-      'view.orderManual': 'Manual order',
-      'view.orderUpdated': 'Recent activity',
-      'view.archived': 'Archived',
-      'view.archivedDefault': 'Hide archived',
-      'view.archivedShow': 'Show archived',
-      'view.archivedOnly': 'Archived only',
-      'view.workspaceArchive': 'Workspace archive',
-      'view.workspaceArchiveOpen': 'Archived workspaces',
-      'palette.title': 'Command palette',
-      'palette.open': 'Command palette (⌘K)',
-      'palette.placeholder': 'Search sessions or type a command…',
-      'palette.empty': 'Nothing matches',
-      'palette.hint': '↑↓ to move · Enter to run · Esc to close',
-      'palette.newSession': 'New session',
-      'palette.archivedOnly': 'Archived sessions only',
-      'palette.archivedHide': 'Hide archived sessions',
-      'palette.archivedShow': 'Show archived sessions',
-      'palette.levelFilter': 'Only {level}',
-      'palette.levelClear': 'Clear level filter',
-      'palette.groupWorkspace': 'Group by workspace',
-      'palette.groupPriority': 'Group by priority',
-      'view.group': 'Group by',
-      'view.groupWorkspace': 'By workspace',
-      'view.groupPriority': 'By priority',
-      'view.levelFilter': 'Filter by priority',
-      'view.levelClear': 'Clear level filter',
-      'palette.sessions': 'Sessions',
-      'palette.commands': 'Commands',
-      'palette.attention': 'Needs attention',
-      'palette.archiveCurrent': 'Archive current session',
-      'palette.pinCurrent': 'Pin current session',
-      'palette.unpinCurrent': 'Unpin current session',
-      'palette.copyCurrentId': 'Copy current session ID',
-      'palette.on': 'On',
-      'filter.empty': 'No session matches the current filters',
-      'filter.label': 'Filters',
-      'filter.clear': 'Clear filters',
-      'palette.workspaceArchive': 'Archived workspaces',
-      'action.archiveWorkspace': 'Archive workspace',
-      'action.archiveWorkspaceBlocked': 'The current session keeps its workspace visible',
-      'workspaceArchive.empty': 'No archived workspace yet',
-      'workspaceArchive.hint': 'Archiving only hides the group in this plugin; sessions and files stay untouched',
-      'workspaceArchive.restore': 'Restore',
-      'workspaceArchive.sessions': '{n} sessions',
-      'workspaceArchive.confirmTitle': 'Archive workspace',
-      'workspaceArchive.confirmBody': 'Archive workspace "{name}" and its {n} sessions. They will be hidden from this plugin list and can be restored from "Archived workspaces".',
-      'workspaceArchive.confirmActive': '{n} of them are running, waiting for input, or unread.',
-      'workspaceArchive.confirmAction': 'Archive workspace',
-      'notice.workspaceArchived': 'Archived workspace "{name}". Restore it from "Archived workspaces" in the view menu.',
-      'view.yield': 'Back to the shipped session list',
-      'toggle.yield': 'Pause takeover and restore the shipped list',
-      'toggle.resume': 'Enable the session manager',
-      'toggle.hint': 'Back on the shipped session list. Press ▶ at the bottom left to enable the session manager again.',
-      'bulk.archive': 'Archive',
-      'bulk.confirmTitle': 'Archive selected sessions',
-      'bulk.confirmBody': 'Archiving {n} sessions. They leave the default list and stay recoverable under "archived only".',
-      'bulk.confirmAction': 'Archive',
-      'bulk.selectMode': 'Select sessions',
-      'bulk.selectModeFull': 'Select sessions (this workspace only)',
-      'bulk.moveTo': 'Move to folder',
-      'bulk.all': 'Select all here',
-      'bulk.exit': 'Done',
-      'bulk.count': '{n} selected',
-      'bulk.scope': 'This workspace only',
-      'notice.filedMany': 'Filed {n} sessions into “{name}”',
-      'notice.archiveBulkFailed': '{n} sessions could not be archived (running or already archived)',
-      'notice.filed': 'Filed into “{name}”',
-      'view.options': 'View options',
-      'config.intro': 'Adjusts display density in the left session list only. Sessions, order, pins, archive and every action stay unchanged.',
-      'config.indent': 'Hierarchy indent',
-      'config.indentHint': 'Deeper workspaces and folders start further right; no option changes a row’s contents.',
-      'config.density': 'Row spacing',
-      'config.densityHint': 'Vertical gap between adjacent session rows.',
-      'config.indent.minimal': 'Minimal',
-      'config.indent.compact': 'Compact',
-      'config.indent.standard': 'Standard (default)',
-      'config.indent.roomy': 'Roomy',
-      'config.indent.expansive': 'Expansive',
-      'config.density.compact': 'Compact',
-      'config.density.standard': 'Standard (default)',
-      'config.density.roomy': 'Roomy',
-      'config.pageSize': 'Rows per block',
-      'config.pageSizeHint': 'Show “show N more” past this many rows; waiting or unread sessions still raise the block automatically.',
-      'config.pageSize.5': '5 rows',
-      'config.pageSize.8': '8 rows',
-      'config.pageSize.12': '12 rows',
-      'config.reset': 'Reset to default',
-      'config.note': 'Saved in the host settings document; applies immediately, no restart needed.',
-      'config.takeover': 'Take over the sidebar list',
-      'config.takeoverHint': 'Turning it off restores the shipped list; re-enable it here or from the sidebar foot.',
-      'config.takeoverOn': 'Taken over',
-      'config.takeoverOff': 'Shipped list restored',
-      'config.loading': 'Reading configuration…',
-      'config.unavailable': 'The host does not serve this configuration.',
-      'config.readonly': 'This settings document is read-only.',
-      'config.save': 'Save',
-      'config.saving': 'Saving…',
-      'config.saveFailed': 'The save did not apply; try again.',
-      'dialog.renameTitle': 'Rename session',
-      'dialog.renameWorkspaceTitle': 'Rename workspace',
-      'rename.presetGone': 'Cannot rename: this session records agent preset “{preset}”, which this profile no longer mounts, so the host cannot resume it. Restore the preset and try again.',
-      'rename.resumeFailed': 'Cannot rename: the host failed to resume this session (details below).',
-      'rename.workspaceConflict': 'A workspace named “{name}” already exists. Pick another name.',
-      'rename.workspaceBlank': 'A workspace name cannot be blank.',
-      'dialog.nameLabel': 'Session name',
-      'dialog.workspaceNameLabel': 'Workspace name',
-      'dialog.save': 'Save',
-      'dialog.cancel': 'Cancel',
-      'dialog.close': 'Close',
-      'notice.sessionActive': 'The session is still running; stop its activity before archiving.',
-      'notice.failed': 'Session action failed: ',
-      'notice.revealFailed': 'Could not open the workspace directory',
-      'notice.pinArchived': 'An archived session cannot be pinned; skipped: ',
-      'menu.priority': 'Priority label',
-      'priority.none': 'Clear label',
-      'priority.p1': 'P1 · highest',
-      'priority.p2': 'P2 · high',
-      'priority.p3': 'P3 · normal',
-      'priority.p4': 'P4 · reference',
-      'notice.copyFailed': 'Could not write to the clipboard',
-      'empty.none': 'No sessions',
-      'empty.workspace': 'No sessions yet — press + to start one',
-      'view.priority': 'Priority view',
-      'view.priorityExit': 'Leave priority view',
-      'bulk.selected': '{n} selected',
-      'bulk.marked': 'Select labelled',
-      'bulk.none': 'Clear selection',
-      'bulk.done': 'Done',
-      'bulk.hint': 'Tick sessions, then pick P1–P4 to label them in bulk',
-      'bulk.select': 'Select session',
-      'priority.empty': 'No session carries a priority yet',
-      'folders.unfiled': 'Unfiled',
-      'folders.new': 'New subfolder',
-      'folders.rename': 'Rename subfolder',
-      'folders.moveUp': 'Move up',
-      'folders.moveDown': 'Move down',
-      'folders.delete': 'Delete subfolder',
-      'folders.moveTo': 'Move to subfolder',
-      'folders.none': 'Unfiled',
-      'folders.newHere': 'New subfolder…',
-      'folders.current': '(current)',
-      'folders.nameLabel': 'Subfolder name',
-      'folders.namePlaceholder': 'Enter a name',
-      'folders.createTitle': 'New subfolder',
-      'folders.renameTitle': 'Rename subfolder',
-      'folders.createHint': 'Only groups sessions; no folder is created on disk.',
-      'folders.deleteTitle': 'Delete subfolder',
-      'folders.deleteBody': 'The {n} session(s) in {name} will move to Unfiled; the sessions themselves are not deleted.',
-      'folders.deleteConfirm': 'Delete',
-      'folders.mark': 'Contains sessions needing attention',
-      'folders.readonly': 'Folder data comes from a newer version; read-only.',
-      'folders.error.empty': 'Name cannot be empty',
-      'folders.error.tooLong': 'Name is too long (max 40 characters)',
-      'folders.error.invalid': 'Name contains invalid characters',
-      'folders.error.duplicate': 'A subfolder with this name already exists',
-      'folders.error.reserved': 'This name is reserved for a built-in view',
-      'folders.error.max': 'A workspace can have at most 20 subfolders',
-      'folders.error.failed': 'Subfolder action failed; try again',
-    }
-
-    /**
-     * Region styles. The plugin ships no CSS pipeline, so the sheet is one owned
-     * `<style>` element removed by the same effect that added it. Every color comes
-     * from a shipped `--dsw-alias-*` token, so themes (including third-party ones)
-     * apply without the plugin knowing about them.
-     */
-    /* ------------------------------------------------------------------ *
-     * Styles — the region owns its own stylesheet; no host CSS is edited.
-     * ------------------------------------------------------------------ */
-
-    const css = `
-    /* Typography and metrics follow the shipped browsing rows (ui-workspace
-     * Rows.module.css / WorkspaceBrowser.module.css) so the region reads as part
-     * of the shell rather than as a plugin: 32px rows, a 16x20 leading cell, a
-     * 14px/20px title, a 10px/16px trailing time and the same radius tokens. */
-    .dsm-region{display:flex;flex-direction:column;flex:1;min-height:0;overflow:hidden;-webkit-app-region:no-drag}
-    .dsm-head{display:flex;align-items:center;gap:2px;flex:none;padding:0 8px;height:36px}
-    .dsm-head-label{flex:none;max-width:45%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:14px;line-height:20px;font-weight:600;color:var(--dsw-alias-label-primary);padding-inline-start:4px}
-    .dsm-head-spacer{flex:1}
-    .dsm-filters{display:flex;align-items:center;gap:4px;flex:none;box-sizing:border-box;padding:0 8px 6px;overflow-x:auto;scrollbar-width:none}
-    .dsm-filters::-webkit-scrollbar{display:none}
-    .dsm-chip{display:inline-flex;align-items:center;gap:4px;flex:none;box-sizing:border-box;height:22px;padding:0 8px;border:1px solid var(--dsw-alias-border-l2);border-radius:11px;background:transparent;color:var(--dsw-alias-label-secondary);font-size:11px;line-height:20px;white-space:nowrap;cursor:pointer}
-    .dsm-chip:hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}
-    .dsm-chip:focus-visible{outline:2px solid var(--dsw-alias-focus-ring);outline-offset:-1px}
-    .dsm-chip[data-active='true']{border-color:transparent;background:var(--dsw-alias-state-business-primary);color:var(--dsw-alias-label-primary-inverted)}
-    .dsm-chip-count{font-variant-numeric:tabular-nums;opacity:.85}
-    .dsm-chip-clear{padding:0 6px;border-style:dashed}
-    .dsm-takeover{display:inline-flex;align-items:center;justify-content:center;box-sizing:border-box;width:28px;height:28px;flex:none;padding:0;border:0;border-radius:var(--dsw-radius-sm);background:transparent;color:var(--dsw-alias-label-secondary);cursor:pointer}
-    .dsm-takeover:hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}
-    .dsm-takeover:focus-visible{outline:2px solid var(--dsw-alias-focus-ring);outline-offset:-2px}
-    .dsm-takeover-seat{display:flex;flex-direction:column;align-items:center;flex:none;width:100%;min-width:0;padding:0 4px;box-sizing:border-box}
-    .dsm-takeover[data-wide='true']{width:100%;justify-content:flex-start;gap:6px;padding:0 8px;border-radius:var(--dsw-radius-md)}
-    .dsm-takeover-label{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:13px;line-height:18px;text-align:left}
-    .dsm-head-action{display:inline-flex;align-items:center;justify-content:center;box-sizing:border-box;width:26px;height:26px;flex:0 0 26px;padding:0;border:0;border-radius:var(--dsw-radius-sm);background:transparent;color:var(--dsw-alias-label-secondary);cursor:pointer}
-    .dsm-head-action:hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}
-    .dsm-head-action:focus-visible{outline:2px solid var(--dsw-alias-focus-ring);outline-offset:-2px}
-    .dsm-body{flex:1;min-height:0;overflow-y:auto;padding:0 8px 8px}
-    .dsm-list{display:flex;flex-direction:column;gap:var(--dsm-list-gap,2px)}
-    .dsm-folder-body{display:flex;flex-direction:column;gap:var(--dsm-list-gap,2px)}
-    .dsm-folder-count{flex:none;font-size:11px;line-height:16px;color:var(--dsw-alias-label-tertiary);font-variant-numeric:tabular-nums}
-    .dsm-folder-mark{flex:none;width:6px;height:6px;border-radius:50%;background:var(--dsw-alias-state-business-primary)}
-    /* Blue already means drag/drop and selection in this region; a folder that
-       holds a session waiting on the operator uses the waiting colour. */
-    .dsm-folder-mark[data-tone='pending']{background:var(--dsw-alias-state-warn-primary)}
-    .dsm-folder-group{margin:1px 0 3px;position:relative}
-    .dsm-folder-group[data-dsm-folder-side='before'] .dsm-folder-row{box-shadow:inset 0 2px 0 var(--dsw-alias-state-business-primary)}
-    .dsm-folder-group[data-dsm-folder-side='after'] .dsm-folder-row{box-shadow:inset 0 -2px 0 var(--dsw-alias-state-business-primary)}
-    .dsm-folder-group[data-dsm-drop='true'] .dsm-folder-row{background:color-mix(in srgb,var(--dsw-alias-state-business-primary) 14%,transparent);border-radius:var(--dsw-radius-sm);outline:1px dashed var(--dsw-alias-state-business-primary);outline-offset:-1px}
-    .dsm-folder-row{display:flex;align-items:center;height:28px;padding:0 4px}
-    .dsm-folder-header{display:flex;align-items:center;flex:1;min-width:0;height:28px;padding:0 8px;padding-inline-start:var(--dsm-indent-folder,44px);border:0;border-radius:var(--dsw-radius-sm);background:transparent;color:var(--dsw-alias-label-secondary);font:inherit;font-size:14px;line-height:20px;font-weight:400;text-align:left;cursor:pointer}
-    .dsm-folder-header:hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-secondary)}
-    .dsm-folder-header:focus-visible{outline:2px solid var(--dsw-alias-focus-ring);outline-offset:-2px}
-    .dsm-folder-label{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-    .dsm-folder-row .dsm-folder-count{margin-inline-start:6px}
-    .dsm-folder-action{display:inline-flex;align-items:center;justify-content:center;box-sizing:border-box;width:24px;height:20px;flex:0 0 24px;margin-right:4px;padding:0;border:0;border-radius:var(--dsw-radius-sm);background:transparent;color:var(--dsw-alias-label-tertiary);opacity:0;cursor:pointer}
-    .dsm-folder-row:hover .dsm-folder-action,.dsm-folder-row:focus-within .dsm-folder-action{opacity:1}
-    .dsm-folder-action:hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}
-    .dsm-dialog-hint{margin:8px 0 0;color:var(--dsw-alias-label-tertiary);font-size:12px;line-height:18px}
-    .dsm-dialog-body{margin:0;color:var(--dsw-alias-label-secondary);font-size:13px;line-height:20px}
-    .dsm-dialog-error{margin:8px 0 0;color:var(--dsw-alias-state-error-primary);font-size:12px;line-height:18px}
-    /* The plugin page's appearance form. The Plugins page draws the bundle title,
-     * icon and save frame; these rules only lay out the two option groups. */
-    .dsm-config-root{display:flex;flex-direction:column;gap:16px}
-    .dsm-config-intro{margin:0;font-size:13px;line-height:20px;color:var(--dsw-alias-label-secondary)}
-    .dsm-config-group{display:flex;flex-direction:column;gap:4px}
-    .dsm-config-label{font-size:13px;line-height:20px;font-weight:600;color:var(--dsw-alias-label-primary)}
-    .dsm-config-hint{margin:0;color:var(--dsw-alias-label-tertiary);font-size:12px;line-height:18px}
-    .dsm-config-options{display:flex;flex-wrap:wrap;gap:6px;margin-top:2px}
-    .dsm-config-option{display:inline-flex;align-items:center;gap:6px;box-sizing:border-box;height:28px;padding:0 10px;border:1px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-sm);color:var(--dsw-alias-label-primary);font:inherit;font-size:12px;line-height:18px;cursor:pointer}
-    .dsm-config-option[data-checked='true']{border-color:var(--dsw-alias-state-business-primary);background:color-mix(in srgb,var(--dsw-alias-state-business-primary) 10%,transparent)}
-    .dsm-config-option input{margin:0;accent-color:var(--dsw-alias-state-business-primary)}
-    .dsm-config-reset{align-self:flex-start;box-sizing:border-box;height:26px;padding:0 8px;border:1px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-sm);background:transparent;color:var(--dsw-alias-label-secondary);font:inherit;font-size:12px;line-height:18px;cursor:pointer}
-    .dsm-config-reset:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}
-    .dsm-config-reset:disabled{opacity:.5;cursor:default}
-    .dsm-config-note{margin:0;font-size:12px;line-height:18px;color:var(--dsw-alias-label-tertiary)}
-    .dsm-danger{color:var(--dsw-alias-state-error-primary)}
-    .dsm-group{margin-bottom:4px;position:relative}
-    .dsm-group[data-drop="before"]::before,.dsm-group[data-drop="after"]::after{content:"";position:absolute;z-index:6;left:2px;right:2px;height:2px;border-radius:1px;background:var(--dsw-alias-state-business-primary)}
-    .dsm-group[data-drop="before"]::before{top:-1px}
-    .dsm-group[data-drop="after"]::after{bottom:-1px}
-    .dsm-group[data-dragging="true"]{opacity:.45}
-    /* A section header止 stays while its own block scrolls past: the sidebar fill is
-     * opaque so rows travel underneath it instead of through it. */
-    /* Fixed sections are headings, not rows: a 28px band on the raised surface, in
-     * caption type, so they never read as another workspace directory. */
-    .dsm-heading-row,.dsm-project-header{position:sticky;top:0;z-index:1;display:flex;align-items:center;box-sizing:border-box;height:32px;background:var(--dsw-alias-bg-layer-2);border-bottom:1px solid var(--dsw-alias-border-l1)}
-    .dsm-heading-header{display:flex;align-items:center;flex:1;min-width:0;height:32px;padding:0 8px;border:0;background:transparent;color:var(--dsw-alias-label-secondary);font:inherit;text-align:left;cursor:pointer}
-    .dsm-heading-header:hover{background:var(--dsw-alias-interactive-bg-hover)}
-    .dsm-heading-header:focus-visible{outline:2px solid var(--dsw-alias-focus-ring);outline-offset:-2px}
-    .dsm-heading-label{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:14px;line-height:20px;font-weight:600;color:var(--dsw-alias-label-secondary)}
-    .dsm-heading-count{flex:none;font-size:11px;line-height:16px;color:var(--dsw-alias-label-tertiary);font-variant-numeric:tabular-nums}
-    .dsm-workspace-action{margin-right:4px}
-    .dsm-section-row{position:sticky;top:0;z-index:2;display:flex;align-items:center;height:32px;background:var(--dsw-specific-sidebar-fill)}
-    /* macOS: the sidebar is window vibrancy and the host makes its own fill
-     * transparent there, so a themed opaque fill reads as a foreign slab (its
-     * comment says as much). Mirror the host's own treatment — a faint wash of the
-     * label ink sitting in the glass — and blur the rows that travel underneath. */
-    [data-platform='darwin'] .dsm-heading-row,[data-platform='darwin'] .dsm-project-header,[data-platform='darwin'] .dsm-section-row{background:color-mix(in srgb,var(--dsw-alias-label-primary) 6%,transparent);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px)}
-    .dsm-workspace-action{display:inline-flex;align-items:center;justify-content:center;box-sizing:border-box;width:24px;height:20px;flex:0 0 24px;margin-right:4px;padding:0;border:0;border-radius:var(--dsw-radius-sm);background:transparent;color:var(--dsw-alias-label-tertiary);opacity:1;cursor:pointer}
-    .dsm-workspace-action:hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}
-    /* The workspace menu is the discoverable route to renaming a workspace, so it
-     * keeps a readable resting opacity instead of appearing only on hover. */
-    .dsm-workspace-menu{opacity:.55}
-    /* A workspace with no session yet: the header above owns the create seat, this
-     * line is what tells the reader the block is empty rather than broken. */
-    .dsm-empty-row{padding:2px 8px 8px 32px;font-size:12px;line-height:18px;color:var(--dsw-alias-label-tertiary)}
-    /* Two seats per workspace row, both lit at rest: the menu and the create seat.
-     * Every other workspace action lives in the menu, so no invisible seat can eat
-     * the name width. */
-    .dsm-workspace-start{margin-left:4px}
-    .dsm-section-header{display:flex;align-items:center;flex:1;min-width:0;height:32px;touch-action:none;padding:0 8px;padding-inline-start:var(--dsm-indent-section,20px);border:0;border-radius:var(--dsw-radius-md);background:transparent;color:var(--dsw-alias-label-primary);font:inherit;text-align:left;cursor:pointer}
-    .dsm-section-header:hover{background:var(--dsw-alias-interactive-bg-hover)}
-    .dsm-section-label{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:14px;line-height:20px;font-weight:600;margin:0 6px 0 4px}
-    .dsm-section-count{flex:none;font-size:11px;line-height:16px;color:var(--dsw-alias-label-tertiary);font-variant-numeric:tabular-nums}
-    .dsm-chevron{flex:none;display:inline-flex;align-items:center;justify-content:center;width:14px;color:var(--dsw-alias-label-tertiary)}
-    /* The 16x20 leading cell the shipped rows use for a status dot or a folder. */
-    .dsm-slot{flex:none;display:inline-flex;align-items:center;justify-content:center;width:16px;height:20px;color:var(--dsw-alias-label-tertiary)}
-    /* Priority ink is one accent hue in four weights — solid for the top rank, fading
-     * tints below, grey for the lowest. Status keeps red/amber/green/neutral to
-     * itself, so a chip can never be read as a state. */
-    .dsm-priority{flex:none;margin-left:4px;padding:0 4px;border-radius:var(--dsw-radius-xs);font-size:10px;line-height:14px;font-weight:600;letter-spacing:.02em;color:var(--dsw-alias-state-business-primary);background:color-mix(in srgb,currentColor 22%,transparent)}
-    .dsm-priority[data-level="p1"]{color:var(--dsw-alias-label-primary-inverted);background:var(--dsw-alias-state-business-primary)}
-    .dsm-priority[data-level="p2"]{background:color-mix(in srgb,currentColor 45%,transparent)}
-    .dsm-priority[data-level="p3"]{background:color-mix(in srgb,currentColor 22%,transparent)}
-    .dsm-priority[data-level="p4"]{color:var(--dsw-alias-label-secondary);background:color-mix(in srgb,currentColor 10%,transparent)}
-    /* The priority view is an editing mode: a bulk bar above the list, a checkbox in
-     * each row, and the same rows grouped by level. */
-    .dsm-head-action[data-active="true"]{color:var(--dsw-alias-state-business-primary)}
-    .dsm-bulk{position:sticky;top:0;z-index:4;display:flex;flex-wrap:wrap;align-items:center;gap:4px 6px;padding:6px 8px;border-bottom:1px solid var(--dsw-alias-border-l1);background:var(--dsw-alias-bg-layer-2)}
-    .dsm-bulk-count{flex:none;font-size:11px;line-height:16px;color:var(--dsw-alias-label-secondary);font-variant-numeric:tabular-nums}
-    .dsm-bulk-actions{display:flex;flex-wrap:wrap;align-items:center;gap:4px;margin-left:auto}
-    .dsm-bulk-action{box-sizing:border-box;height:22px;padding:0 6px;border:1px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-xs);background:transparent;color:var(--dsw-alias-label-primary);font:inherit;font-size:11px;line-height:20px;cursor:pointer}
-    .dsm-bulk-action:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover)}
-    .dsm-bulk-action:disabled{color:var(--dsw-alias-label-tertiary);cursor:default;opacity:.6}
-    .dsm-bulk-sep{flex:none;width:1px;height:14px;margin:0 2px;background:var(--dsw-alias-border-l1)}
-    .dsm-bulk-secondary{border-color:transparent;color:var(--dsw-alias-label-secondary)}
-    .dsm-bulk-secondary:hover:not(:disabled){color:var(--dsw-alias-label-primary)}
-    .dsm-bulk-action[data-level="p1"]{border-color:var(--dsw-alias-state-business-primary);color:var(--dsw-alias-state-business-primary)}
-    .dsm-bulk-action[data-level="p4"]{color:var(--dsw-alias-label-secondary)}
-    .dsm-bulk-hint{flex:1 0 100%;font-size:10px;line-height:14px;color:var(--dsw-alias-label-tertiary)}
-    .dsm-select{display:inline-flex;align-items:center;justify-content:center;flex:none;width:20px;height:20px;margin-right:2px;cursor:pointer}
-    .dsm-select-box{width:13px;height:13px;margin:0;accent-color:var(--dsw-alias-state-business-primary);cursor:pointer}
-    /* The priority view's entry point is a letter badge rather than one of the
-     * shipped glyphs: a bold P in a hairline frame reads as "priority levels" and
-     * turns accent-coloured while the view is open. */
-    .dsm-attn-badge{display:inline-flex;align-items:center;justify-content:center;min-width:15px;height:15px;margin-inline-start:2px;padding:0 3px;border-radius:7px;font-size:10px;line-height:15px;font-weight:600;font-variant-numeric:tabular-nums;color:var(--dsw-alias-label-primary-inverted);background:var(--dsw-alias-state-business-primary)}
-    .dsm-row:has(.dsm-select-box:checked){background:var(--dsw-alias-interactive-bg-hover)}
-    .dsm-pin{flex:none;display:inline-flex;align-items:center;justify-content:center;width:16px;height:20px;margin-left:6px;color:var(--dsw-alias-label-caption)}
-    .dsm-row[data-flat="true"]{padding-inline-start:var(--dsm-indent-flat,14px)}
-    .dsm-row[data-stacked="true"]{height:auto;min-height:48px;padding-top:4px;padding-bottom:4px;contain-intrinsic-size:auto 48px}
-    .dsm-stack{display:flex;flex-direction:column;justify-content:center;flex:1;min-width:0;margin:0 6px 0 4px}
-    .dsm-stack-main{display:flex;align-items:center;gap:4px;min-width:0}
-    .dsm-stack-main .dsm-title{flex:1;margin:0}
-    .dsm-stack-sub{display:flex;align-items:center;gap:6px;min-width:0;margin-top:1px}
-    .dsm-stack-sub .dsm-snippet{max-width:60%}
-    .dsm-stack-sub .dsm-workspace{flex:none;max-width:40%}
-    .dsm-folder-group .dsm-row{padding-inline-start:var(--dsm-indent-folder-row,48px)}
-    .dsm-row{content-visibility:auto;contain-intrinsic-size:auto 32px;position:relative;display:flex;align-items:center;box-sizing:border-box;width:100%;height:32px;gap:0;padding:0 8px;padding-inline-start:var(--dsm-indent-row,32px);border-radius:var(--dsw-radius-md);color:var(--dsw-alias-label-primary);cursor:pointer;user-select:none;-webkit-user-drag:none;touch-action:none}
-    .dsm-row:hover{background:var(--dsw-alias-interactive-bg-hover)}
-    .dsm-row[data-current="true"]{background:var(--dsw-alias-interactive-bg-hover)}
-    .dsm-row[data-archived="true"]{opacity:.6}
-    /* In the archived-only view every row is archived: dimming them all reads as
-       a disabled list rather than as a state marker. */
-    .dsm-body[data-filter="only"] .dsm-row[data-archived="true"]{opacity:1}
-    .dsm-row[data-dragging="true"]{opacity:.45}
-    .dsm-row[data-drop="before"]{box-shadow:inset 0 2px 0 0 var(--dsw-alias-state-business-primary)}
-    .dsm-row[data-drop="after"]{box-shadow:inset 0 -2px 0 0 var(--dsw-alias-state-business-primary)}
-    .dsm-dot-slot{display:inline-flex;align-items:center;justify-content:center;flex:none;width:16px;height:20px}
-    /* The painted dot is 10px inside a 16x20 cell; the overlay grows the hover /
-       click target to the full row height without moving a single pixel of layout. */
-    .dsm-dot-slot{position:relative}
-    .dsm-dot-slot::after{content:'';position:absolute;inset:-6px -2px}
-    /* Running must read as active at row scale. The shipped StateDot paints the
-       ongoing spinner in label-tertiary, which collapses into the neutral idle step
-       sitting in the same column; tint the shipped glyph with the accent this region
-       already uses for selection and drop targets. Strokes (svg) and borders (harness
-       stub) both ride currentColor, so one declaration carries to either renderer;
-       idle keeps the theme's own neutral step untouched. */
-    /* The running ring has to announce itself at a glance: the shipped default is a
-       14px hairline in tertiary grey. Everything here rides currentColor (the tint
-       above), so it stays one accent: a 16px box, a heavier stroke, a brighter track,
-       a faint halo, and a slightly faster cycle (both host animations share one
-       duration, so they stay in step). */
-    .dsm-dot-slot [data-state='ongoing']{color:var(--dsw-alias-state-business-primary);filter:drop-shadow(0 0 2px color-mix(in srgb,currentColor 60%,transparent))}
-    .dsm-dot-slot svg[data-state='ongoing']{width:16px;height:16px}
-    .dsm-dot-slot svg[data-state='ongoing'] circle{stroke-width:2.5}
-    .dsm-dot-slot svg[data-state='ongoing'] circle:first-of-type{opacity:.4}
-    .dsm-dot-slot svg[data-state='ongoing'] *{animation-duration:1.15s}
-    .dsm-title{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:left;font-size:14px;line-height:20px;margin:0 6px 0 4px}
-    .dsm-hit{background:color-mix(in srgb,var(--dsw-alias-state-business-primary) 18%,transparent);border-radius:2px;color:inherit;font-weight:600}
-    .dsm-row[data-unread="true"] .dsm-title{font-weight:600}
-    .dsm-workspace{flex:none;max-width:30%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px;line-height:20px;color:var(--dsw-alias-label-tertiary)}
-    .dsm-snippet{flex:0 1 auto;max-width:45%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px;line-height:20px;color:var(--dsw-alias-label-tertiary)}
-    .dsm-subs{flex:none;margin-left:4px;padding:0 5px;border:0;border-radius:var(--dsw-radius-xs);font:inherit;font-size:10px;line-height:16px;font-variant-numeric:tabular-nums;color:var(--dsw-alias-label-secondary);background:color-mix(in srgb,currentColor 12%,transparent);cursor:pointer}
-    .dsm-subs[data-running="true"]{color:var(--dsw-alias-state-business-primary)}
-    .dsm-subs:focus-visible{outline:2px solid var(--dsw-alias-state-business-primary);outline-offset:1px}
-    .dsm-subs-list{display:flex;flex-direction:column;margin:0 0 2px 22px;padding-left:8px;border-left:1px solid var(--dsw-alias-border-l2)}
-    .dsm-sub{display:flex;align-items:center;gap:6px;min-width:0;padding:2px 6px;border-radius:var(--dsw-radius-sm);font-size:12px;line-height:18px;cursor:pointer}
-    .dsm-sub:hover,.dsm-sub:focus-visible{background:var(--dsw-alias-bg-hover,color-mix(in srgb,currentColor 8%,transparent));outline:none}
-    .dsm-sub[data-current="true"]{background:color-mix(in srgb,var(--dsw-alias-state-business-primary) 14%,transparent)}
-    .dsm-sub-dot{flex:none;width:6px;height:6px;border-radius:50%;background:var(--dsw-alias-label-quaternary,var(--dsw-alias-label-tertiary))}
-    .dsm-sub[data-running="true"] .dsm-sub-dot{background:var(--dsw-alias-state-business-primary)}
-    .dsm-sub-label{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-    .dsm-sub-model{flex:none;max-width:55%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:11px;color:var(--dsw-alias-label-tertiary);font-variant-numeric:tabular-nums}
-    .dsm-sa-root{position:relative;display:inline-flex;align-items:center;gap:10px;min-width:0}
-    .dsm-sa-root-switcher{margin-left:6px}
-    .dsm-sa-trigger,.dsm-sa-switcher{display:inline-flex;align-items:center;gap:4px;min-height:28px;padding:3px 2px;border:0;border-radius:var(--dsw-radius-sm);background:transparent;color:var(--dsw-alias-label-tertiary);font:inherit;font-size:12px;line-height:18px;cursor:pointer}
-    .dsm-sa-trigger:hover,.dsm-sa-trigger:focus-visible{color:var(--dsw-alias-label-primary);outline:none}
-    .dsm-sa-trigger-icon{position:relative;display:inline-flex;align-items:center;justify-content:center;width:14px;height:14px}
-    .dsm-sa-trigger-icon>svg:first-child{display:none}
-    .dsm-sa-trigger-icon[data-running="false"]>svg:first-child{display:block}
-    .dsm-sa-switcher{min-width:0;max-width:244px;font-size:14px;line-height:20px;font-weight:500;color:var(--dsw-alias-label-primary)}
-    .dsm-sa-switcher[data-ancestor="true"]{font-weight:400;color:var(--dsw-alias-label-tertiary)}
-    .dsm-sa-switcher-title{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-    .dsm-sa-panel{position:fixed;z-index:100;box-sizing:border-box;display:flex;flex-direction:column;padding:6px;overflow:hidden;border-radius:var(--dsw-radius-xl,12px);border:0.5px solid var(--dsw-alias-border-l1);background:var(--dsw-alias-bg-layer-2,var(--dsw-alias-bg-layer-1));box-shadow:var(--dsw-elevation-prominent);outline:none}
-    .dsm-sa-body{display:flex;flex-direction:column;min-height:0;overflow:auto}
-    .dsm-sa-node{position:relative;min-width:0}
-    .dsm-sa-row{position:relative;display:flex;align-items:flex-start;gap:4px;width:100%;box-sizing:border-box;padding:0 2px;border-radius:var(--dsw-radius-md);color:var(--dsw-alias-label-primary);font-size:12px;line-height:17px;cursor:pointer;outline:none}
-    .dsm-sa-row[aria-disabled="true"]{cursor:default}
-    .dsm-sa-click{display:flex;flex:1;align-items:flex-start;gap:7px;min-width:0;padding:4px 6px;border-radius:var(--dsw-radius-md)}
-    .dsm-sa-row:hover>.dsm-sa-click,.dsm-sa-row:focus-visible>.dsm-sa-click{background:var(--dsw-alias-interactive-bg-hover,color-mix(in srgb,currentColor 8%,transparent))}
-    .dsm-sa-dot{display:inline-flex;flex:none;align-items:center;justify-content:center;width:14px;height:17px}
-    .dsm-sa-disclosure,.dsm-sa-disclosure-space{flex:none;width:14px;height:27px}
-    .dsm-sa-disclosure{display:inline-flex;align-items:center;justify-content:center;padding:0;border:0;background:transparent;color:var(--dsw-alias-label-tertiary);cursor:pointer}
-    .dsm-sa-disclosure svg{transition:transform 120ms ease}
-    .dsm-sa-disclosure[data-open="true"] svg{transform:rotate(90deg)}
-    .dsm-sa-content{display:flex;flex:1;flex-direction:column;gap:1px;min-width:0}
-    .dsm-sa-label{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:13px}
-    .dsm-sa-label[data-current="true"]{font-weight:500}
-    .dsm-sa-meta{display:flex;align-items:center;gap:5px;min-width:0;color:var(--dsw-alias-label-tertiary)}
-    .dsm-sa-name{flex:none;max-width:45%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-    .dsm-sa-sep{flex:none}
-    .dsm-sa-model-name{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--dsw-alias-label-secondary);font-size:11px;font-variant-numeric:tabular-nums}
-    .dsm-sa-model-name[data-unknown="true"]{color:var(--dsw-alias-label-tertiary)}
-    .dsm-sa-title{display:flex;align-items:center;gap:6px;min-width:0}
-    .dsm-sa-copies{display:none;flex:none;gap:2px}
-    .dsm-sa-row:hover .dsm-sa-copies,.dsm-sa-row:focus-within .dsm-sa-copies{display:inline-flex}
-    .dsm-sa-metrics{display:grid;grid-template-rows:17px 15px;flex:none;color:var(--dsw-alias-label-tertiary);font-size:10px;line-height:15px;font-variant-numeric:tabular-nums;text-align:right;white-space:nowrap}
-    .dsm-sa-metrics>span:first-child{line-height:17px}
-    .dsm-sa-side{box-sizing:border-box;flex:none;width:28px;height:28px;margin:-1px -4px 0 0}
-    .dsm-sa-side[data-current="true"]{display:grid;place-items:center;color:var(--dsw-alias-label-primary)}
-    .dsm-sa-aside{display:inline-flex;align-items:center;justify-content:center;padding:6px;border:0;border-radius:var(--dsw-radius-sm);background:transparent;color:var(--dsw-alias-label-tertiary);cursor:pointer}
-    .dsm-sa-aside:hover,.dsm-sa-aside:focus-visible{background:var(--dsw-alias-interactive-bg-hover,color-mix(in srgb,currentColor 10%,transparent));color:var(--dsw-alias-label-primary);outline:none}
-    .dsm-sa-children{position:relative;margin-left:16px;padding-left:3px;border-left:0.5px solid var(--dsw-alias-border-l3,var(--dsw-alias-border-l2))}
-    .dsm-sa-notice{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:8px 10px;color:var(--dsw-alias-label-tertiary);font-size:11px;line-height:16px}
-    .dsm-sa-notice[data-error="true"]{color:var(--dsw-alias-state-error-primary)}
-    .dsm-sa-retry{padding:3px 5px;border:0;border-radius:var(--dsw-radius-sm);background:transparent;color:inherit;font:inherit;cursor:pointer}
-    @container (max-width:460px){.dsm-sa-count{display:none}.dsm-sa-trigger{width:28px;height:28px;padding:0;justify-content:center}.dsm-sa-trigger-icon>svg:first-child{display:block}.dsm-sa-trigger-icon>:not(:first-child){position:absolute;right:-3px;top:-3px;transform:scale(.6)}.dsm-model-badge-name,.dsm-ws-badge-name{display:none}}
-    .dsm-ws-badge{display:inline-flex;align-items:center;gap:4px;max-width:200px;min-width:0;padding:0 2px;color:var(--dsw-alias-label-tertiary);font-size:12px;line-height:18px;cursor:default}
-    .dsm-ws-badge-name{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-    .dsm-model-badge{display:inline-flex;align-items:center;gap:5px;max-width:260px;min-width:0;padding:0 2px;color:var(--dsw-alias-label-tertiary);font-size:12px;line-height:18px}
-    .dsm-model-badge-name{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-    .dsm-effort{padding:0 5px;border-radius:var(--dsw-radius-xs);font-size:11px;line-height:16px;color:var(--dsw-alias-state-business-primary);background:color-mix(in srgb,currentColor 16%,transparent);flex:none;white-space:nowrap}
-    .dsm-effort[data-default="true"]{color:var(--dsw-alias-label-tertiary)}
-    .dsm-copy{flex:none;padding:0 4px;border:0;border-radius:var(--dsw-radius-xs);font:inherit;font-size:10px;line-height:16px;color:var(--dsw-alias-label-tertiary);background:transparent;cursor:pointer}
-    .dsm-sub .dsm-copy{visibility:hidden}
-    .dsm-sub:hover .dsm-copy,.dsm-sub:focus-within .dsm-copy{visibility:visible}
-    .dsm-copy:hover,.dsm-copy:focus-visible{color:var(--dsw-alias-label-primary);background:color-mix(in srgb,currentColor 12%,transparent);outline:none}
-    .dsm-copy[data-state="done"]{color:var(--dsw-alias-state-business-primary)}
-    .dsm-copy[data-state="failed"]{color:var(--dsw-alias-state-error-primary)}
-    .dsm-time{flex:0 0 4.5em;width:4.5em;margin-left:6px;text-align:right;white-space:nowrap;font-size:10px;line-height:16px;font-variant-numeric:tabular-nums;color:var(--dsw-alias-label-tertiary)}
-    .dsm-action{display:inline-flex;align-items:center;justify-content:center;box-sizing:border-box;width:24px;height:20px;flex:0 0 24px;padding:0;border:0;border-radius:var(--dsw-radius-sm);background:transparent;color:var(--dsw-alias-label-tertiary);opacity:0;cursor:pointer;font:inherit;font-size:13px}
-    /* Hover hands the trailing cell to the actions, exactly like the shipped rows:
-     * the time and the pin marker step aside instead of competing with them. The
-     * exception is a slot carrying a state label (waiting for approval / plan review
-     * / an answer): that text is the only place a waiting row spells the state out,
-     * so it stays put while the pointer is in the row. */
-    .dsm-row:hover .dsm-time:not([data-status-label="true"]),.dsm-row:focus-within .dsm-time:not([data-status-label="true"]),
-    .dsm-row:hover .dsm-pin,.dsm-row:focus-within .dsm-pin{display:none}
-    .dsm-row:hover .dsm-action,.dsm-row:focus-within .dsm-action{opacity:1}
-    .dsm-row:focus-visible,.dsm-action:focus-visible,.dsm-section-header:focus-visible{outline:2px solid var(--dsw-alias-focus-ring);outline-offset:-2px}
-    .dsm-overflow{display:block;width:100%;height:28px;padding:0 12px;padding-inline-start:var(--dsm-indent-overflow,52px);border:0;border-radius:var(--dsw-radius-sm);background:transparent;color:var(--dsw-alias-label-tertiary);font:inherit;font-size:12px;line-height:18px;text-align:left;cursor:pointer}
-    .dsm-overflow:hover{background:transparent;color:var(--dsw-alias-label-secondary)}
-    .dsm-empty{display:flex;flex-direction:column;gap:8px;padding:16px 12px;text-align:center;font-size:13px;line-height:20px;color:var(--dsw-alias-label-tertiary)}
-    .dsm-empty-action{align-self:center;padding:0;border:0;background:none;font:inherit;font-size:13px;line-height:20px;color:var(--dsw-alias-link);cursor:pointer}
-    .dsm-archive-row{display:flex;align-items:center;gap:8px;box-sizing:border-box;height:32px;padding:0 8px 0 28px;border-radius:var(--dsw-radius-sm);color:var(--dsw-alias-label-primary)}
-    .dsm-archive-row:hover{background:var(--dsw-alias-bg-hover)}
-    .dsm-archive-row[data-orphan='true'] .dsm-archive-label{color:var(--dsw-alias-label-tertiary);font-style:italic}
-    .dsm-archive-label{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:13px}
-    .dsm-archive-count{flex:none;font-size:11px;color:var(--dsw-alias-label-tertiary)}
-    .dsm-archive-restore{flex:none;height:22px;padding:0 8px;border:1px solid var(--dsw-alias-border-l1);border-radius:var(--dsw-radius-xs);background:transparent;color:var(--dsw-alias-label-secondary);font-size:11px;line-height:20px;cursor:pointer}
-    .dsm-archive-restore:hover{color:var(--dsw-alias-label-primary);border-color:var(--dsw-alias-border-l3)}
-    .dsm-archive-hint{margin-top:4px;font-size:11px;line-height:16px;color:var(--dsw-alias-label-quaternary)}
-    .dsm-palette{display:flex;flex-direction:column;gap:6px}
-    .dsm-palette-input{height:34px;padding:0 10px;border:1px solid var(--dsw-alias-border-l1);border-radius:var(--dsw-radius-sm);background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-primary);font-size:13px}
-    .dsm-palette-input:focus{outline:none;border-color:var(--dsw-alias-focus-ring)}
-    .dsm-palette-list{display:flex;flex-direction:column;gap:2px;max-height:360px;overflow:auto;overscroll-behavior:contain}
-    .dsm-palette-item{display:flex;align-items:center;gap:8px;flex:none;box-sizing:border-box;min-height:30px;padding:0 8px;border:0;border-radius:var(--dsw-radius-xs);background:transparent;color:var(--dsw-alias-label-primary);font-size:13px;line-height:18px;text-align:left;cursor:pointer}
-    .dsm-palette-item[data-active='true']{background:var(--dsw-alias-bg-hover);box-shadow:inset 2px 0 0 var(--dsw-alias-state-business-primary)}
-    .dsm-palette-section{flex:none;margin:6px 0 2px;padding:0 8px;font-size:10px;line-height:14px;letter-spacing:.04em;color:var(--dsw-alias-label-quaternary)}
-    .dsm-palette-label{flex:1;min-width:6ch;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-    .dsm-palette-hint{max-width:46%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-    .dsm-palette-hint{flex:none;margin-left:auto;font-size:11px;color:var(--dsw-alias-label-tertiary)}
-    .dsm-palette-meta{font-size:11px;line-height:16px;color:var(--dsw-alias-label-quaternary)}
-    .dsm-confirm-body{margin:0 0 12px;font-size:13px;line-height:20px;color:var(--dsw-alias-label-secondary)}
-    .dsm-confirm-actions{display:flex;justify-content:flex-end;gap:8px}
-    .dsm-confirm-cancel,.dsm-confirm-danger{height:28px;padding:0 12px;border-radius:var(--dsw-radius-sm);font-size:12px;cursor:pointer}
-    .dsm-confirm-cancel{border:1px solid var(--dsw-alias-border-l1);background:transparent;color:var(--dsw-alias-label-secondary)}
-    .dsm-confirm-danger{border:1px solid transparent;background:var(--dsw-alias-state-warn-primary);color:var(--dsw-alias-label-primary-inverted)}
-    .dsm-notice{margin:8px;padding:8px;border:1px solid var(--dsw-alias-border-l1);border-radius:var(--dsw-radius-md);font-size:12px;line-height:18px;color:var(--dsw-alias-label-secondary)}
-    .dsm-notice[data-tone='warn']{border-color:var(--dsw-alias-state-warn-primary);color:var(--dsw-alias-label-primary)}
-    .dsm-notice[data-tone='success']{border-color:var(--dsw-alias-state-business-primary);color:var(--dsw-alias-label-primary)}
-    .dsm-rename-form{display:grid;gap:12px}
-    .dsm-dialog-detail{margin-top:4px;font-size:11px;line-height:16px;color:var(--dsw-alias-label-tertiary);word-break:break-word}
-    .dsm-rename-input{box-sizing:border-box;width:100%;padding:6px 8px;font:inherit;font-size:14px;font-weight:400;line-height:22px;color:var(--dsw-alias-label-primary);background:transparent;border:1px solid var(--dsw-alias-border-l4);border-radius:var(--dsw-radius-lg)}
-    .dsm-dialog-actions{display:flex;justify-content:flex-end;gap:8px}
-    .dsm-dialog-actions button{font:inherit;font-size:13px;padding:4px 12px;cursor:pointer}
-    .dsm-visually-hidden{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
-    `
-
-    /**
-     * Tick the clock once a minute so relative labels stay current without
-     * re-rendering the region on every host snapshot.
-     * @returns {number} current epoch ms.
-     */
     /**
      * One minute clock shared by every time cell.
      *
@@ -3513,7 +3748,7 @@ window.__ModuleLoader__.load({
       canReorder = false, priority, flat = false,
       pinnedSection = false, selectable = false, selected = false, onToggleSelect, toggleLabel,
       groupedByPriority = false, folderOptions, scope, onFolderOver, onAssignFolder, bulkMulti = false,
-      stacked = false, model, subagents = NO_SUBAGENTS, registerRow,
+      stacked = false, model, subagents = NO_SUBAGENTS, registerRow, getContextMenuTriggerProps,
     }) {
       const [menuOpen, setMenuOpen] = useState(false)
       const [subsOpen, setSubsOpen] = useState(false)
@@ -3622,12 +3857,28 @@ window.__ModuleLoader__.load({
         'data-level': priority,
       }, priority.toUpperCase())
       const hasSub = workspaceNode !== null || snippetNode !== null
+      const rowKeyDown = (event) => {
+        if (event.target !== event.currentTarget) return
+        if (event.key === 'Enter' || event.key === ' ') {
+          event.preventDefault(); event.stopPropagation(); onOpen(sessionId); return
+        }
+        // Keyboard parity for the drag: same Host write, same ordering rules.
+        if (event.altKey && (event.key === 'ArrowUp' || event.key === 'ArrowDown')) {
+          event.preventDefault(); event.stopPropagation()
+          onMove(accountId, accountOrder, sessionId, event.key === 'ArrowUp' ? 'up' : 'down')
+        }
+      }
+      const contextMenuProps = typeof getContextMenuTriggerProps === 'function'
+        ? getContextMenuTriggerProps(
+          { kind: 'session', value: { sessionId, displayTitle: title } },
+          { tabIndex: 0, onKeyDown: rowKeyDown },
+        )
+        : { tabIndex: 0, onKeyDown: rowKeyDown }
       const row = h('div', {
         ref: registerRow === undefined ? undefined : element => registerRow(sessionId, element),
         className: 'dsm-row',
         'data-priority': priority,
         role: 'treeitem',
-        tabIndex: 0,
         // Reordering is a pointer gesture, not a native drag: `draggable` stays off
         // so the browser cannot start its own drag and swallow the pointer stream.
         // Only a session the Host can move takes the gesture at all — a pinned row's
@@ -3659,17 +3910,7 @@ window.__ModuleLoader__.load({
           if (event?.target?.closest?.('.dsm-select')) return
           onOpen(sessionId)
         },
-        onKeyDown: (event) => {
-          if (event.target !== event.currentTarget) return
-          if (event.key === 'Enter' || event.key === ' ') {
-            event.preventDefault(); event.stopPropagation(); onOpen(sessionId); return
-          }
-          // Keyboard parity for the drag: same Host write, same ordering rules.
-          if (event.altKey && (event.key === 'ArrowUp' || event.key === 'ArrowDown')) {
-            event.preventDefault(); event.stopPropagation()
-            onMove(accountId, accountOrder, sessionId, event.key === 'ArrowUp' ? 'up' : 'down')
-          }
-        },
+        ...contextMenuProps,
         onPointerDown: canReorder ? (event) => {
           // A press on the row's own controls — the actions menu, a future inline
           // button — is not a reorder gesture: arming one there made the menu
@@ -3793,6 +4034,7 @@ window.__ModuleLoader__.load({
           title: t('menu.label'),
           'aria-label': t('menu.label'),
           'aria-haspopup': 'menu',
+          'aria-expanded': String(menuOpen),
           onClick: (event) => { event.stopPropagation(); setMenuOpen(value => !value) },
         }, h(IconEllipsisOutlineRegular, { size: 14 })),
         items: menuItems,
@@ -3832,12 +4074,12 @@ window.__ModuleLoader__.load({
      */
     function Section(props) {
       const {
-        sectionKey, label, path, count, expanded, onToggle, sessions, renderRow, menu, emptyLabel,
+        sectionKey, workspaceId, label, path, count, expanded, onToggle, sessions, renderRow, menu, emptyLabel,
         onStart,
         drop, dragging,
         onDragStart, onDragOver, onDragEnd,
         pageLimit, pageRequired, pageExpanded, onShowMore, onCollapsePage, expandLabel, collapseLabel,
-        folder, heading = false, body,
+        folder, heading = false, body, getContextMenuTriggerProps,
 
       } = props
       // The region owns ordering, so it also owns how many rows a block shows; the
@@ -3845,6 +4087,12 @@ window.__ModuleLoader__.load({
       const page = pageRows(sessions, pageLimit === undefined ? sessions.length : pageLimit, pageRequired ?? 0)
       const overflowing = page.hiddenCount > 0
       const showPageControl = overflowing || pageExpanded === true
+      const sectionContextProps = !heading && workspaceId !== undefined && typeof getContextMenuTriggerProps === 'function'
+        ? getContextMenuTriggerProps(
+          { kind: 'workspace', value: { workspaceId, displayTitle: String(label), path: path ?? '' } },
+          { tabIndex: -1 },
+        )
+        : null
       const header = h('button', {
         type: 'button',
         className: heading ? 'dsm-heading-header' : 'dsm-section-header',
@@ -3892,7 +4140,7 @@ window.__ModuleLoader__.load({
           'data-dsm-group': sectionKey,
         }),
       },
-      h('div', { className: heading ? 'dsm-heading-row' : 'dsm-section-row' }, header,
+      h('div', { className: heading ? 'dsm-heading-row' : 'dsm-section-row', ...(sectionContextProps ?? {}) }, header,
         menu ?? null,
         // Two seats only: the workspace menu carries every action that is not
         // "create a session", and the create seat stays rightmost. Reserved seats
@@ -4688,14 +4936,18 @@ window.__ModuleLoader__.load({
     function SessionManagerRegion(props) {
       const {
         wide, expandSidebar, useSessions, useWorkspaces, useSessionStatus, useJobs, t,
+        useSectionScroller, useContextMenu,
         open, startSession, pinSession, unpinSession, archiveSession, unarchiveSession,
         renameSession, renameWorkspace, forkSession, insertSessionBefore, insertWorkspaceBefore, copyText,
         pickDirectory, createWorkspace, searchSessions, useNotice, clearNotice,
         setPriority, setPriorities, priorityStore, folderStore, folderActions, watchRows,
         archiveMany, setTakeover, reportNotice, pinSessionAsync, unpinSessionAsync,
-        workspaceArchiveStore, setWorkspaceArchived,
+        workspaceArchiveStore, setWorkspaceArchived, uiStateStore, uiStateActions,
         appearanceSource, nativeOpenSource, revealWorkspacePath,
       } = props
+
+      const sectionScroller = (typeof useSectionScroller === 'function' ? useSectionScroller : useNoopSectionScroller)()
+      const { getTriggerProps: getContextMenuTriggerProps } = (typeof useContextMenu === 'function' ? useContextMenu : useNoopContextMenu)()
 
       const list = useSessions(snapshot => snapshot)
       const workspaceState = useWorkspaces(snapshot => snapshot)
@@ -4707,6 +4959,10 @@ window.__ModuleLoader__.load({
       // Priority labels are the plugin's own state; the region subscribes to the
       // store React itself rather than asking the Host to synthesize another hook.
       const priorities = useSyncExternalStore(priorityStore.subscribe, priorityStore.getSnapshot)
+      const activeUiStateStore = uiStateStore ?? FALLBACK_UI_STATE_STORE
+      const uiStateSnapshot = useSyncExternalStore(activeUiStateStore.subscribe, activeUiStateStore.getSnapshot)
+      const uiStateRead = useMemo(() => readUiState(uiStateSnapshot), [uiStateSnapshot])
+      const uiState = uiStateRead.state
       // Workspace archiving is plugin-owned projection state: the host has no
       // workspace-level archive flag, so this store only decides which groups this
       // list draws. A newer schema is read-only, exactly like the other stores.
@@ -4729,25 +4985,67 @@ window.__ModuleLoader__.load({
       // Component-level failures are reported through the same notice channel the
       // injected actions use, so a rejected pick/create is never silent.
       const reportFailure = props.reportFailure ?? (() => {})
-      const [orderBy, setOrderBy] = useState('manual')
-      const [archivedFilter, setArchivedFilter] = useState('default')
+      const updateUiState = useCallback((patch) => {
+        if (typeof uiStateActions?.update === 'function') return uiStateActions.update(patch)
+        const raw = activeUiStateStore.getSnapshot()
+        const read = readUiState(raw)
+        if (read.mode === 'readonly') return false
+        const next = patchUiState(read.state, patch)
+        if (next === read.state) return false
+        activeUiStateStore.set?.(next)
+        return true
+      }, [activeUiStateStore, uiStateActions])
+      const readLatestUiState = useCallback(
+        () => readUiState(activeUiStateStore.getSnapshot()).state,
+        [activeUiStateStore],
+      )
+      const orderBy = uiState.orderBy
+      const archivedFilter = uiState.archivedFilter
+      const groupBy = uiState.groupBy
+      const projectsCollapsed = uiState.projectsCollapsed
+      const pinnedCollapsed = uiState.pinnedCollapsed
+      const collapsed = uiState.collapsed
+      const folderCollapsed = uiState.folderCollapsed
+      const pages = uiState.pages
+      const priorityFilter = useMemo(() => new Set(uiState.priorityFilter), [uiState.priorityFilter])
+      const setOrderBy = useCallback(next => updateUiState({
+        orderBy: typeof next === 'function' ? next(readLatestUiState().orderBy) : next,
+      }), [readLatestUiState, updateUiState])
+      const setArchivedFilter = useCallback(next => updateUiState({
+        archivedFilter: typeof next === 'function' ? next(readLatestUiState().archivedFilter) : next,
+      }), [readLatestUiState, updateUiState])
+      const setGroupBy = useCallback(next => updateUiState({
+        groupBy: typeof next === 'function' ? next(readLatestUiState().groupBy) : next,
+      }), [readLatestUiState, updateUiState])
+      const setProjectsCollapsed = useCallback(next => updateUiState({
+        projectsCollapsed: typeof next === 'function' ? next(readLatestUiState().projectsCollapsed) : next,
+      }), [readLatestUiState, updateUiState])
+      const setPinnedCollapsed = useCallback(next => updateUiState({
+        pinnedCollapsed: typeof next === 'function' ? next(readLatestUiState().pinnedCollapsed) : next,
+      }), [readLatestUiState, updateUiState])
+      const setCollapsed = useCallback(next => updateUiState({
+        collapsed: typeof next === 'function' ? next(readLatestUiState().collapsed) : next,
+      }), [readLatestUiState, updateUiState])
+      const setFolderCollapsed = useCallback(next => updateUiState({
+        folderCollapsed: typeof next === 'function' ? next(readLatestUiState().folderCollapsed) : next,
+      }), [readLatestUiState, updateUiState])
+      const setPages = useCallback(next => updateUiState({
+        pages: typeof next === 'function' ? next(readLatestUiState().pages) : next,
+      }), [readLatestUiState, updateUiState])
+      const setPriorityFilter = useCallback((next) => {
+        const current = new Set(readLatestUiState().priorityFilter)
+        const resolved = typeof next === 'function' ? next(current) : next
+        updateUiState({ priorityFilter: resolved instanceof Set ? [...resolved] : resolved })
+      }, [readLatestUiState, updateUiState])
+
       const [viewOpen, setViewOpen] = useState(false)
       // While a pin reorder runs the block shows its target order: the Host applies
       // the change one write at a time, and the intermediate orders are not states
       // the user asked for. The override is transient — the Host order ends up
       // identical, and the override is dropped as soon as the writes settle.
       const [pinPlan, setPinPlan] = useState(null)
-      // The two fixed sections each fold on their own, like the shipped browser's
-      // sections: the pinned block holds what is in flight, the project block holds
-      // everything else.
-      const [projectsCollapsed, setProjectsCollapsed] = useState(false)
-      // The priority filter is a set of levels: empty means “no filter”. It projects
-      // over the same tree, so the workspace and folder structure — and every drag
-      // gesture — stays available instead of being replaced by a level list.
-      const [priorityFilter, setPriorityFilter] = useState(() => new Set())
-      // The attention view is a flat “what is waiting on me” list: waiting for
-      // input or finished-but-unread, most recently active first.
-      const [attentionOnly, setAttentionOnly] = useState(false)
+      // Transient flat queue panel for waiting/unread sessions ("Needs you").
+      const [attentionOpen, setAttentionOpen] = useState(false)
       // The workspace-archive view is the restore surface: it lists what the plugin
       // currently hides, so archiving never becomes a one-way door.
       const [workspaceArchiveView, setWorkspaceArchiveView] = useState(false)
@@ -4764,19 +5062,15 @@ window.__ModuleLoader__.load({
       // Hiding a whole workspace is a clear-out action too; ask before it leaves,
       // and name how many sessions in it are currently active or asking for input.
       const [workspaceArchiveConfirm, setWorkspaceArchiveConfirm] = useState(null)
-      const [collapsed, setCollapsed] = useState({})
-      const [folderCollapsed, setFolderCollapsed] = useState({})
       // The folder currently under a dragged row, painted as a drop target.
       const [folderDrop, setFolderDrop] = useState(null)
       // The folder a drag would reorder against (painted as a before/after rule).
       const [folderHint, setFolderHint] = useState(null)
       const [folderDialog, setFolderDialog] = useState(null)
-      const [pinnedCollapsed, setPinnedCollapsed] = useState(false)
       const [drag, setDrag] = useState(null)
       const [dropTarget, setDropTarget] = useState(null)
       const [groupDrag, setGroupDrag] = useState(null)
       const [groupDrop, setGroupDrop] = useState(null)
-      const [pages, setPages] = useState({})
       const [rename, setRename] = useState(null)
 
       const byId = list?.byId || {}
@@ -4871,42 +5165,33 @@ window.__ModuleLoader__.load({
         return busy
       }, [visibleBaseIds, rollup, statuses])
 
-      // “Needs you” is the two states a person has to act on. Running work has a
-      // dot of its own but is not a request for the operator, so it stays out.
+      // “Needs you” is the two states a person has to act on (pending approval /
+      // plan / answer first, then finished unread, each ordered by recency).
       const needsAttention = useMemo(() => {
-        const ids = []
+        const pending = []
+        const unread = []
         for (const id of visibleBaseIds) {
           const dot = statusOfId(id).dot
-          if (dot === DOT.PENDING || dot === DOT.UNREAD) ids.push(id)
+          if (dot === DOT.PENDING) pending.push(id)
+          else if (dot === DOT.UNREAD) unread.push(id)
         }
-        return orderByRecency([...new Set(ids)], list.byId)
+        return [
+          ...orderByRecency([...new Set(pending)], list.byId),
+          ...orderByRecency([...new Set(unread)], list.byId),
+        ]
       }, [visibleBaseIds, list.byId, rollup, statuses])
-      const needsAttentionSet = useMemo(() => new Set(needsAttention), [needsAttention])
-
-      // Every quick filter projects over the same tree instead of replacing it: the
-      // workspace and folder structure stays, only rows that fail a filter (and any
-      // group they empty out) drop away. Priority already applied above.
-      const filteredTree = useMemo(() => {
-        if (!attentionOnly) return priorityFilteredTree
-        const keep = (id) => needsAttentionSet.has(id)
-        return {
-          ...priorityFilteredTree,
-          pinned: priorityFilteredTree.pinned.filter(keep),
-          groups: priorityFilteredTree.groups
-            .map(group => ({ ...group, sessions: group.sessions.filter(keep) }))
-            .filter(group => group.sessions.length > 0),
-        }
-      }, [priorityFilteredTree, attentionOnly, needsAttentionSet])
+      const hasPendingAttention = useMemo(
+        () => needsAttention.some(id => statusOfId(id).pending !== undefined),
+        [needsAttention, statusCache, statuses],
+      )
 
       // Grouping is a presentation choice over the filtered tree, never a second
-      // list: “by priority” regroups the same rows into P1 → P4 (+ unlabelled), so
-      // the level filter and the attention filter keep working on top of it.
-      const [groupBy, setGroupBy] = useState('workspace')
+      // list: “by priority” regroups the same rows into P1 → P4 (+ unlabelled).
       const displayTree = useMemo(() => {
-        if (groupBy !== 'priority') return filteredTree
+        if (groupBy !== 'priority') return priorityFilteredTree
         const buckets = PRIORITY.map(level => ({ key: `level:${level}`, level, label: t(`priority.${level}`), sessions: [] }))
         const unlabelled = []
-        for (const id of [...filteredTree.pinned, ...filteredTree.groups.flatMap(group => group.sessions)]) {
+        for (const id of [...priorityFilteredTree.pinned, ...priorityFilteredTree.groups.flatMap(group => group.sessions)]) {
           const level = priorityLevel(priorities?.[id])
           const bucket = level === undefined ? undefined : buckets.find(candidate => candidate.level === level)
           if (bucket) bucket.sessions.push(id)
@@ -4921,8 +5206,8 @@ window.__ModuleLoader__.load({
         if (unlabelled.length > 0) groups.push({ key: 'level:none', label: t('section.unmarked'), cwd: undefined, sessions: unlabelled })
         // Pinned rows are part of the level buckets above: a second pinned block
         // would list the same row twice under a different heading.
-        return { ...filteredTree, pinned: [], groups }
-      }, [filteredTree, groupBy, priorities, t])
+        return { ...priorityFilteredTree, pinned: [], groups }
+      }, [priorityFilteredTree, groupBy, priorities, t])
 
       // One visibility set for every session surface after filtering. The command
       // palette is a second list seat, not a second source of truth: local rows and
@@ -4954,7 +5239,7 @@ window.__ModuleLoader__.load({
         () => new Map(workspaces.map(workspace => [workspace.workspaceId, workspace.sessionIds || []])),
         [workspaces],
       )
-      const workspaceReady = workspaceState?.phase === 'ready'
+      const workspaceReady = workspaceState?.phase === 'ready' && workspaceState?.state !== 'loading'
       const folderEntries = useMemo(() => {
         const entries = new Map()
         for (const workspace of workspaces) entries.set(workspace.workspaceId, foldersOf(folderRead.state, workspace.workspaceId))
@@ -5064,7 +5349,11 @@ window.__ModuleLoader__.load({
             const hidden = sessions.length - pageRows(sessions, effective, nextRequired).visible.length
             return { ...state, [key]: nextPageLimit(effective, hidden, pageSize) }
           }),
-          onCollapsePage: () => setPages(state => ({ ...state, [key]: pageSize })),
+          onCollapsePage: () => setPages((state) => {
+            const next = { ...state }
+            delete next[key]
+            return next
+          }),
         }
       }
 
@@ -5302,6 +5591,7 @@ window.__ModuleLoader__.load({
           flat = false, pinnedSection = false,
           selectable = false, onToggleSelect, toggleLabel,
           groupedByPriority = false, folderScope,
+          workspaceLabel, onOpenOverride,
         } = layout
         const summary = byId[sessionId]
         if (!summary) return null
@@ -5335,21 +5625,23 @@ window.__ModuleLoader__.load({
           model: modelIndex.get(sessionId),
           subagents: subagentIndex.get(sessionId),
           registerRow,
+          getContextMenuTriggerProps,
           onDragStart: setDrag,
           // `dragover` fires continuously: only a *changed* cell may re-render.
           // A pointer stream is continuous: only a *changed* cell may re-render.
           // A multi-drag paints no insertion line at all: the drop is a folder.
           onDragOverRow: bulkMulti ? handleDragOverMulti : handleDragOverRow,
           onDragEnd: handleDragEnd,
-          onOpen: open,
+          onOpen: onOpenOverride ?? open,
           onSelectAction: selectAction,
           onMove: move,
           // The pinned block leads the region but its order is the host's pin set,
           // which exposes no move operation; ungrouped rows have no account either.
-          canReorder: typeof accountId === 'string' && accountId !== '',
+          canReorder: onOpenOverride !== undefined ? false : (typeof accountId === 'string' && accountId !== ''),
           priority: priorityLevel(priorities?.[sessionId]),
           // Hover-only: the owning workspace for rows grouped under its header, and
           // for the pinned / priority blocks that span workspaces.
+          workspaceLabel,
           workspaceHint: workspaceLabelBySession.get(sessionId),
           workspacePath: workspacePathBySession.get(sessionId),
           canReveal: canRevealWorkspace,
@@ -5368,7 +5660,8 @@ window.__ModuleLoader__.load({
       // `priorities` belongs here: without it the memoised renderer kept writing the
       // labels it saw when it was created, so a new P1–P4 choice only showed up after
       // something else rebuilt the rows.
-      }, [archivedSet, bulk, byId, currentId, drag, dropTarget, folderOptionsCache, handleAssignFolder, modelIndex, registerRow, subagentIndex,
+      }, [archivedSet, bulk, byId, currentId, drag, dropTarget, folderOptionsCache, getContextMenuTriggerProps,
+        handleAssignFolder, modelIndex, registerRow, subagentIndex,
         handleDragEnd, handleDragOverMulti, handleDragOverRow, handleFolderOver, handleToggleSelect, move, open,
         canRevealWorkspace, pinnedSet, priorities, selectAction, statusCache, statusOfId, t,
         workspaceLabelBySession, workspacePathBySession, workspaceOf])
@@ -5386,6 +5679,61 @@ window.__ModuleLoader__.load({
         return () => window.removeEventListener('keydown', onKeyDown)
       }, [])
 
+      const initializedCurrent = useRef(false)
+      const hydratedAt = useRef(0)
+      const seenWorkspaces = useRef(false)
+      const revealed = useRef(null)
+      const pendingScroll = useRef(null)
+      const revealSession = useCallback((sessionId) => {
+        const spot = locateSession({
+          sessionId, pinnedOrder, groups: displayTree.groups, folderViews,
+        })
+        if (spot === undefined) return false
+        revealed.current = sessionId
+        const latest = readLatestUiState()
+        const patch = {}
+        if (spot.pinned && latest.pinnedCollapsed === true) patch.pinnedCollapsed = false
+        if (spot.groupKey !== undefined) {
+          if (latest.projectsCollapsed === true) patch.projectsCollapsed = false
+          if (latest.collapsed[spot.groupKey] === true) {
+            patch.collapsed = { ...latest.collapsed, [spot.groupKey]: false }
+          }
+        }
+        if (spot.folderKey !== undefined && latest.folderCollapsed[spot.folderKey] === true) {
+          patch.folderCollapsed = { ...latest.folderCollapsed, [spot.folderKey]: false }
+        }
+        if (Object.keys(patch).length > 0) updateUiState(patch)
+        pendingScroll.current = sessionId
+        return true
+      }, [displayTree, folderViews, pinnedOrder, readLatestUiState, updateUiState])
+      const openAndReveal = useCallback((sessionId) => {
+        revealSession(sessionId)
+        open(sessionId)
+      }, [open, revealSession])
+      const handleOpenFromAttention = useCallback((sessionId) => {
+        setAttentionOpen(false)
+        openAndReveal(sessionId)
+      }, [openAndReveal])
+
+      // Auto-prune deleted workspace/folder/page keys once host snapshots are ready.
+      useEffect(() => {
+        if (workspaces.length > 0) seenWorkspaces.current = true
+        if (!workspaceReady || list?.phase !== 'ready' || typeof uiStateActions?.prune !== 'function') return
+        if (workspaces.length === 0 && !seenWorkspaces.current) return
+        const accounted = new Set(workspaces.flatMap(workspace => workspace.sessionIds || []))
+        const hasUngrouped = (list?.ids || []).some(id => list?.byId?.[id] !== undefined && !accounted.has(id))
+        const validWorkspaceKeys = new Set(workspaces.map(workspace => String(workspace.workspaceId)))
+        if (hasUngrouped) validWorkspaceKeys.add('')
+        const validFolderKeys = new Set()
+        for (const [workspaceId, entry] of folderEntries) {
+          if (!entry || entry.folders.length === 0) continue
+          const wsKey = String(workspaceId)
+          validFolderKeys.add(`${wsKey}:u`)
+          for (const folder of entry.folders) validFolderKeys.add(`${wsKey}:f:${folder.id}`)
+        }
+        uiStateActions.prune(validWorkspaceKeys, validFolderKeys)
+      }, [folderEntries, list?.byId, list?.ids, list?.phase, uiStateActions, workspaceReady, workspaces])
+
       // Items are built only while the palette is open: a profile with thousands of
       // sessions must not pay for the list on every unrelated render.
       const paletteItems = useMemo(() => {
@@ -5398,6 +5746,16 @@ window.__ModuleLoader__.load({
             run: () => {
               const workspaceId = currentWorkspaceId ?? workspaces[0]?.workspaceId
               if (workspaceId !== undefined) startSession(workspaceId)
+            },
+          },
+          {
+            id: 'cmd:attention',
+            kind: 'command',
+            label: attentionOpen ? t('palette.attentionClose') : t('palette.attentionOpen'),
+            hint: needsAttention.length > 0 ? String(needsAttention.length) : undefined,
+            run: () => {
+              setWorkspaceArchiveView(false)
+              setAttentionOpen(value => !value)
             },
           },
         ]
@@ -5437,32 +5795,29 @@ window.__ModuleLoader__.load({
             kind: 'session',
             label: String(row.displayTitle || row.title || row.id),
             hint: workspaceLabelBySession.get(row.id),
-            run: () => open(row.id),
+            run: () => openAndReveal(row.id),
           }))
         return [...commands, ...sessions]
-      }, [paletteOpen, byId, workspaces, currentId, currentWorkspaceId, t, archiveSession, open, startSession, priorityFilter,
-        pinSession, unpinSession, copyText, pinnedSet, workspaceLabelBySession, groupBy, visibleSessionIds])
+      }, [paletteOpen, byId, workspaces, currentId, currentWorkspaceId, t, archiveSession, openAndReveal, startSession,
+        pinSession, unpinSession, copyText, pinnedSet, workspaceLabelBySession, visibleSessionIds, attentionOpen, needsAttention.length])
       // Opening a session from anywhere (a system notification, search, a link)
-      // unfolds the blocks that hide its row and scrolls it into view. Only on a
-      // change of the opened session: folding its block afterwards stays folded.
-      const revealed = useRef(null)
-      const pendingScroll = useRef(null)
+      // unfolds the blocks that hide its row and scrolls it into view. Do not
+      // overwrite persisted collapsed state on initial hydration/mount.
       useEffect(() => {
-        if (currentId === undefined || revealed.current === currentId) return
-        const spot = locateSession({
-          sessionId: currentId, pinnedOrder, groups: displayTree.groups, folderViews,
-        })
-        if (spot === undefined) return
-        revealed.current = currentId
-        if (spot.level !== undefined) setLevelCollapsed(state => (state[spot.level] === true ? { ...state, [spot.level]: false } : state))
-        if (spot.pinned) setPinnedCollapsed(false)
-        if (spot.groupKey !== undefined) {
-          setProjectsCollapsed(false)
-          setCollapsed(state => (state[spot.groupKey] === true ? { ...state, [spot.groupKey]: false } : state))
+        if (!initializedCurrent.current) {
+          if (!workspaceReady || list?.phase !== 'ready') return
+          initializedCurrent.current = true
+          hydratedAt.current = Date.now()
+          revealed.current = currentId ?? null
+          return
         }
-        if (spot.folderKey !== undefined) setFolderCollapsed(state => (state[spot.folderKey] === true ? { ...state, [spot.folderKey]: false } : state))
-        pendingScroll.current = currentId
-      }, [currentId, pinnedOrder, displayTree, folderViews])
+        if (currentId === undefined || revealed.current === currentId) return
+        if (revealed.current === null && Date.now() - hydratedAt.current < 1500) {
+          revealed.current = currentId
+          return
+        }
+        revealSession(currentId)
+      }, [currentId, workspaceReady, list?.phase, revealSession])
       useEffect(() => {
         const target = pendingScroll.current
         if (target === null) return
@@ -5477,7 +5832,8 @@ window.__ModuleLoader__.load({
       // every collapsed project would be a lot of traffic for pixels nobody sees.
       const visibleIds = useMemo(() => {
         const ids = []
-        if (!wide) return ids
+        if (!wide || workspaceArchiveView) return ids
+        if (attentionOpen) return needsAttention
         if (pinnedOrder.length > 0 && !pinnedCollapsed) ids.push(...pinnedOrder)
         if (projectsCollapsed) return ids
         for (const group of displayTree.groups) {
@@ -5499,7 +5855,7 @@ window.__ModuleLoader__.load({
           ids.push(...pageRows(group.sessions, limit, required).visible)
         }
         return ids
-      }, [attention, collapsed, currentId, folderCollapsed, folderViews, pageSize, pages, pinnedCollapsed, pinnedOrder, projectsCollapsed, displayTree, wide])
+      }, [attention, attentionOpen, collapsed, currentId, folderCollapsed, folderViews, needsAttention, pageSize, pages, pinnedCollapsed, pinnedOrder, projectsCollapsed, displayTree, wide, workspaceArchiveView])
 
       // The key rather than the array: `children` is rebuilt with every snapshot,
       // so depending on the array would re-open every stream on every job tick.
@@ -5616,11 +5972,13 @@ window.__ModuleLoader__.load({
         return h(Section, {
           key: group.key || '__ungrouped__',
           sectionKey: group.key,
+          workspaceId: group.workspaceId,
           label: group.label,
           path: group.cwd,
           count: undefined,
           expanded: collapsed[group.key] !== true,
           onToggle: key => setCollapsed(state => ({ ...state, [key]: state[key] !== true })),
+          getContextMenuTriggerProps,
           sessions: group.sessions,
           // Priority grouping is visual only: a level bucket spans workspaces, so
           // each row must carry its own workspace identity and durable member order.
@@ -5682,7 +6040,11 @@ window.__ModuleLoader__.load({
             const hidden = group.sessions.length - pageRows(group.sessions, effective, required).visible.length
             return { ...state, [group.key]: nextPageLimit(effective, hidden, pageSize) }
           }),
-          onCollapsePage: () => setPages(state => ({ ...state, [group.key]: pageSize })),
+          onCollapsePage: () => setPages((state) => {
+            const next = { ...state }
+            delete next[group.key]
+            return next
+          }),
           expandLabel: n => t('sessions.expand', { n }),
           collapseLabel: t('sessions.collapse'),
           // Only a registered workspace can host a new session or be reordered.
@@ -5714,8 +6076,12 @@ window.__ModuleLoader__.load({
       // restore effect sit above the narrow rail's early return: a hook that only
       // runs on the wide branch changes the hook count between renders, which React
       // rejects once the sidebar collapses and expands again.
-      const viewKey = attentionOnly ? 'attention' : workspaceArchiveView ? 'workspaceArchive' : 'tree'
+      const viewKey = attentionOpen ? 'attention' : workspaceArchiveView ? 'workspaceArchive' : 'tree'
       const bodyRef = useRef(null)
+      const bindBodyRef = useCallback((node) => {
+        bodyRef.current = node
+        sectionScroller?.bindScrollerRef?.(node)
+      }, [sectionScroller])
       useEffect(() => {
         const host = bodyRef.current
         if (!host) return
@@ -5737,6 +6103,20 @@ window.__ModuleLoader__.load({
         h('div', { className: 'dsm-head' },
           h('span', { className: 'dsm-head-label' }, t('section.workspaces')),
           h('span', { className: 'dsm-head-spacer' }),
+          needsAttention.length === 0 && !attentionOpen ? null : h('button', {
+            type: 'button',
+            className: 'dsm-head-attention',
+            'data-active': attentionOpen ? 'true' : undefined,
+            'data-pending': hasPendingAttention ? 'true' : undefined,
+            'aria-pressed': String(attentionOpen),
+            title: attentionOpen ? t('attention.exit') : t('attention.show', { n: needsAttention.length }),
+            'aria-label': attentionOpen ? t('attention.exit') : t('attention.show', { n: needsAttention.length }),
+            onClick: () => {
+              setWorkspaceArchiveView(false)
+              setAttentionOpen(value => !value)
+            },
+          }, h(IconQueueOutlineRegular, { size: 14 }),
+          h('span', { className: 'dsm-head-attention-count' }, String(needsAttention.length))),
           // Search lives in the palette now: the head keeps one seat for it instead
           // of a second input with its own open state, debounce and clear button.
           h('button', {
@@ -5753,6 +6133,7 @@ window.__ModuleLoader__.load({
             anchor: h('button', {
               type: 'button',
               className: 'dsm-head-action',
+              'data-filtered': priorityFilter.size > 0 || archivedFilter !== 'default' ? 'true' : undefined,
               title: t('view.options'),
               'aria-label': t('view.options'),
               'aria-haspopup': 'menu',
@@ -5768,7 +6149,10 @@ window.__ModuleLoader__.load({
               { type: 'label', id: 'group-label', text: t('view.group') },
               { id: 'groupWorkspace', label: t('view.groupWorkspace'), icon: h(IconFolderCloseRegular) },
               { id: 'groupPriority', label: t('view.groupPriority'), icon: h(IconChevronDownOutlineRegular) },
-              { type: 'separator', id: 'sep-workspace' },
+              { type: 'separator', id: 'sep-priority-filter' },
+              { type: 'label', id: 'priority-filter-label', text: t('view.priorityFilter') },
+              ...PRIORITY.map(level => ({ id: `filterLevel:${level}`, label: t(`priority.${level}`) })),
+              ...(priorityFilter.size > 0 ? [{ id: 'filterLevel:clear', label: t('view.priorityClear') }] : []),
               { type: 'separator', id: 'sep-archived' },
               { type: 'label', id: 'archived-label', text: t('view.archived') },
               { id: 'archivedDefault', label: t('view.archivedDefault'), icon: h(IconArchiveOffOutlineRegular) },
@@ -5783,6 +6167,7 @@ window.__ModuleLoader__.load({
             selectedIds: [
               orderBy === 'manual' ? 'orderManual' : 'orderUpdated',
               groupBy === 'priority' ? 'groupPriority' : 'groupWorkspace',
+              ...[...priorityFilter].map(level => `filterLevel:${level}`),
               archivedFilter === 'show' ? 'archivedShow'
                 : archivedFilter === 'only' ? 'archivedOnly' : 'archivedDefault',
               ...(workspaceArchiveView ? ['workspaceArchiveOpen'] : []),
@@ -5791,18 +6176,26 @@ window.__ModuleLoader__.load({
               if (id === 'archivedDefault') setArchivedFilter('default')
               else if (id === 'archivedShow') setArchivedFilter('show')
               else if (id === 'archivedOnly') setArchivedFilter('only')
-              if (id === 'paletteOpen') setPaletteOpen(true)
+              else if (id === 'paletteOpen') setPaletteOpen(true)
               else if (id === 'orderManual') setOrderBy('manual')
               else if (id === 'orderUpdated') setOrderBy('updated')
               else if (id === 'groupWorkspace') setGroupBy('workspace')
               else if (id === 'groupPriority') setGroupBy('priority')
-              else if (id === 'workspaceArchiveOpen') {
+              else if (id === 'filterLevel:clear') setPriorityFilter(new Set())
+              else if (id.startsWith('filterLevel:')) {
+                const level = id.slice('filterLevel:'.length)
+                setPriorityFilter((current) => {
+                  const next = new Set(current)
+                  if (next.has(level)) next.delete(level)
+                  else next.add(level)
+                  return next
+                })
+              } else if (id === 'workspaceArchiveOpen') {
                 // One view at a time: the archive list replaces priority instead of
                 // stacking under it.
                 setWorkspaceArchiveView(value => !value)
-                setAttentionOnly(false)
-              }
-              else if (id === 'yieldTakeover') setTakeover(false)
+                setAttentionOpen(false)
+              } else if (id === 'yieldTakeover') setTakeover(false)
               setViewOpen(false)
             },
             onClose: () => setViewOpen(false),
@@ -5819,43 +6212,37 @@ window.__ModuleLoader__.load({
             onClick: () => { addWorkspace().catch(reportFailure) },
           }, h(IconProjectAddOutlineRegular, { size: 16 })),
         ),
-        // A permanent filter strip under the title: filters are a mode, so the mode
-        // has to stay visible. Chips toggle in place and compose.
-        h('div', { className: 'dsm-filters', role: 'group', 'aria-label': t('filter.label') },
-          needsAttention.length === 0 && !attentionOnly ? null : h('button', {
-            type: 'button',
-            className: 'dsm-chip',
-            'data-active': attentionOnly ? 'true' : undefined,
-            'aria-pressed': String(attentionOnly),
-            title: attentionOnly ? t('attention.exit') : t('attention.show', { n: needsAttention.length }),
-            onClick: () => setAttentionOnly(value => !value),
-          }, t('palette.attention'),
-          needsAttention.length === 0 ? null : h('span', { className: 'dsm-chip-count' }, String(needsAttention.length))),
-          PRIORITY.map(level => h('button', {
-            key: `chip:${level}`,
-            type: 'button',
-            className: 'dsm-chip',
-            'data-level': level,
-            'data-active': priorityFilter.has(level) ? 'true' : undefined,
-            'aria-pressed': String(priorityFilter.has(level)),
-            title: t(`priority.${level}`),
-            'aria-label': t(`priority.${level}`),
-            onClick: () => setPriorityFilter((current) => {
-              const next = new Set(current)
-              if (next.has(level)) next.delete(level)
-              else next.add(level)
-              return next
-            }),
-          }, level.toUpperCase())),
-          attentionOnly || priorityFilter.size > 0 ? h('button', {
-            type: 'button',
-            className: 'dsm-chip dsm-chip-clear',
-            title: t('filter.clear'),
-            'aria-label': t('filter.clear'),
-            onClick: () => { setAttentionOnly(false); setPriorityFilter(new Set()) },
-          }, h(IconCloseFillRegular, { size: 12 })) : null,
-        ),
-        bulk !== null ? h('div', { className: 'dsm-bulk' },
+        // Conditional priority-filter strip: only occupies space while priority
+        // filtering is active so the idle header stays single-row.
+        priorityFilter.size > 0 && !attentionOpen && !workspaceArchiveView ? h('div', {
+          className: 'dsm-active-filters',
+          role: 'group',
+          'aria-label': t('filter.label'),
+        },
+        PRIORITY.map(level => h('button', {
+          key: `chip:${level}`,
+          type: 'button',
+          className: 'dsm-chip',
+          'data-level': level,
+          'data-active': priorityFilter.has(level) ? 'true' : undefined,
+          'aria-pressed': String(priorityFilter.has(level)),
+          title: t(`priority.${level}`),
+          'aria-label': t(`priority.${level}`),
+          onClick: () => setPriorityFilter((current) => {
+            const next = new Set(current)
+            if (next.has(level)) next.delete(level)
+            else next.add(level)
+            return next
+          }),
+        }, level.toUpperCase())),
+        h('button', {
+          type: 'button',
+          className: 'dsm-chip dsm-chip-clear',
+          title: t('filter.clear'),
+          'aria-label': t('filter.clear'),
+          onClick: () => setPriorityFilter(new Set()),
+        }, h(IconCloseFillRegular, { size: 12 }))) : null,
+        bulk !== null && !attentionOpen && !workspaceArchiveView ? h('div', { className: 'dsm-bulk' },
           h('span', { className: 'dsm-bulk-count' }, t('bulk.count', { n: bulk.selected.size })),
           h('span', { className: 'dsm-bulk-actions' },
             h(Menu, {
@@ -5925,93 +6312,147 @@ window.__ModuleLoader__.load({
         h('div', {
           className: 'dsm-body',
           'data-filter': archivedFilter,
-          ref: bodyRef,
+          ref: bindBodyRef,
           onScroll: (event) => { scrollMemory.set(viewKey, event.currentTarget.scrollTop) },
         },
           // --- workspace archive view: what this plugin currently hides ----------
-          workspaceArchiveView ? h('div', { className: 'dsm-list' },
-            archivedWorkspaces.items.length === 0 && archivedWorkspaces.orphans.length === 0
-              ? h('div', { className: 'dsm-empty' },
-                h('div', null, t('workspaceArchive.empty')),
-                h('div', { className: 'dsm-archive-hint' }, t('workspaceArchive.hint')))
-              : null,
-            archivedWorkspaces.items.map(workspace => h('div', {
-              key: workspace.workspaceId,
-              className: 'dsm-archive-row',
-            },
-            h('span', {
-              className: 'dsm-archive-label',
-              title: workspace.path,
-            }, workspace.title || workspace.path || workspace.workspaceId),
-            h('span', { className: 'dsm-archive-count' },
-              t('workspaceArchive.sessions', { n: (workspace.sessionIds || []).length })),
-            h('button', {
-              type: 'button',
-              className: 'dsm-archive-restore',
-              onClick: () => setWorkspaceArchived(workspace.workspaceId, false),
-            }, t('workspaceArchive.restore')),
-            )),
-            archivedWorkspaces.orphans.map(id => h('div', {
-              key: `orphan:${id}`,
-              className: 'dsm-archive-row',
-              'data-orphan': 'true',
-            },
-            h('span', { className: 'dsm-archive-label' }, id),
-            h('button', {
-              type: 'button',
-              className: 'dsm-archive-restore',
-              onClick: () => setWorkspaceArchived(id, false),
-            }, t('workspaceArchive.restore')),
-            )),
-          ) : null,
-          workspaceArchiveView ? null : pinnedOrder.length > 0 ? h(Section, {
-            sectionKey: '__pinned__',
-            label: t('section.pinned'),
-            count: pinnedOrder.length,
-            expanded: !pinnedCollapsed,
-            onToggle: () => setPinnedCollapsed(value => !value),
-            sessions: pinnedOrder,
-            // Every row in this block is pinned by definition, so the pin badge is
-            // not repeated here: the space belongs to the title.
-            renderRow: sessionId => renderRow(sessionId, PINNED_KEY, pinnedOrder, { flat: true, pinnedSection: true }),
-            pageLimit: Number.MAX_SAFE_INTEGER,
-            folder: false,
-            heading: true,
-          }) : null,
-          workspaceArchiveView ? null : workspaceReady ? (displayTree.groups.length === 0 && displayTree.pinned.length === 0
-            ? h('div', { className: 'dsm-empty' },
-              h('div', null, attentionOnly ? t('filter.empty') : t('empty.none')),
-              attentionOnly ? null : h('button', {
-                type: 'button',
-                className: 'dsm-empty-action',
-                onClick: () => { addWorkspace().catch(reportFailure) },
-              }, t('action.addWorkspace')))
-            : null)
-            // Before the Host list is ready, an empty tree is not an empty state.
-            : h('div', { className: 'dsm-empty' }, t('sessions.loading')),
-          // The project block is one fold around every workspace group, so the two
-          // sections read the same way and each keeps its header on screen while it
-          // scrolls (Codex's session list does the same).
-          h('div', { className: 'dsm-project' },
-            h('div', { className: 'dsm-project-header', role: 'heading', 'aria-level': 2 },
+          workspaceArchiveView ? h(React.Fragment, null,
+            h('div', { className: 'dsm-queue-head' },
+              h('span', { className: 'dsm-queue-title' }, t('view.workspaceArchiveOpen')),
               h('button', {
                 type: 'button',
-                className: 'dsm-heading-header',
-                'aria-expanded': String(!projectsCollapsed),
-                onClick: () => setProjectsCollapsed(value => !value),
+                className: 'dsm-queue-back',
+                onClick: () => setWorkspaceArchiveView(false),
+              }, t('attention.back'))),
+            h('div', { className: 'dsm-list' },
+              archivedWorkspaces.items.length === 0 && archivedWorkspaces.orphans.length === 0
+                ? h('div', { className: 'dsm-empty' },
+                  h('div', null, t('workspaceArchive.empty')),
+                  h('div', { className: 'dsm-archive-hint' }, t('workspaceArchive.hint')))
+                : null,
+              archivedWorkspaces.items.map(workspace => h('div', {
+                key: workspace.workspaceId,
+                className: 'dsm-archive-row',
               },
-              h('span', { className: 'dsm-chevron', 'aria-hidden': 'true' },
-                projectsCollapsed
-                  ? h(IconChevronRightOutlineRegular, { size: 12 })
-                  : h(IconChevronDownOutlineRegular, { size: 12 })),
-              h('span', { className: 'dsm-heading-label' }, t('section.projects')),
-              displayTree.groups.length > 0 ? h('span', { className: 'dsm-heading-count' }, String(displayTree.groups.length)) : null),
+              h('span', {
+                className: 'dsm-archive-label',
+                title: workspace.path,
+              }, workspace.title || workspace.path || workspace.workspaceId),
+              h('span', { className: 'dsm-archive-count' },
+                t('workspaceArchive.sessions', { n: (workspace.sessionIds || []).length })),
+              h('button', {
+                type: 'button',
+                className: 'dsm-archive-restore',
+                onClick: () => setWorkspaceArchived(workspace.workspaceId, false),
+              }, t('workspaceArchive.restore')),
+              )),
+              archivedWorkspaces.orphans.map(id => h('div', {
+                key: `orphan:${id}`,
+                className: 'dsm-archive-row',
+                'data-orphan': 'true',
+              },
+              h('span', { className: 'dsm-archive-label' }, id),
+              h('button', {
+                type: 'button',
+                className: 'dsm-archive-restore',
+                onClick: () => setWorkspaceArchived(id, false),
+              }, t('workspaceArchive.restore')),
+              )),
             ),
-            projectsCollapsed ? null : displayTree.groups.map(renderGroup),
+          ) : attentionOpen ? h(React.Fragment, null,
+            h('div', { className: 'dsm-queue-head' },
+              h('span', { className: 'dsm-queue-title' }, `${t('attention.title')} (${needsAttention.length})`),
+              h('button', {
+                type: 'button',
+                className: 'dsm-queue-back',
+                onClick: () => setAttentionOpen(false),
+              }, t('attention.back'))),
+            needsAttention.length === 0
+              ? h('div', { className: 'dsm-empty' },
+                h('div', null, t('attention.none')),
+                h('button', {
+                  type: 'button',
+                  className: 'dsm-empty-action',
+                  onClick: () => setAttentionOpen(false),
+                }, t('attention.back')))
+              : h('div', { className: 'dsm-list' },
+                needsAttention.map((sessionId) => {
+                  const wsId = workspaceOf.get(sessionId)
+                  const wsOrder = wsId === undefined ? needsAttention : (workspaceMembers.get(wsId) ?? needsAttention)
+                  return renderRow(sessionId, wsId, wsOrder, {
+                    flat: true,
+                    workspaceLabel: workspaceLabelBySession.get(sessionId),
+                    onOpenOverride: handleOpenFromAttention,
+                  })
+                })),
+          ) : h(React.Fragment, null,
+            pinnedOrder.length > 0 ? h(Section, {
+              sectionKey: '__pinned__',
+              label: t('section.pinned'),
+              count: pinnedOrder.length,
+              expanded: !pinnedCollapsed,
+              onToggle: () => setPinnedCollapsed(value => !value),
+              sessions: pinnedOrder,
+              // Every row in this block is pinned by definition, so the pin badge is
+              // not repeated here: the space belongs to the title.
+              renderRow: sessionId => renderRow(sessionId, PINNED_KEY, pinnedOrder, { flat: true, pinnedSection: true }),
+              pageLimit: Number.MAX_SAFE_INTEGER,
+              folder: false,
+              heading: true,
+            }) : null,
+            workspaceReady ? (displayTree.groups.length === 0 && displayTree.pinned.length === 0 && priorityFilter.size === 0
+              ? h('div', { className: 'dsm-empty' },
+                h('div', null, t('empty.none')),
+                h('button', {
+                  type: 'button',
+                  className: 'dsm-empty-action',
+                  onClick: () => { addWorkspace().catch(reportFailure) },
+                }, t('action.addWorkspace')))
+              : null)
+              // Before the Host list is ready, an empty tree is not an empty state.
+              : h('div', { className: 'dsm-empty' }, t('sessions.loading')),
+            // The project block is one fold around every workspace group, so the two
+            // sections read the same way and each keeps its header on screen while it
+            // scrolls (Codex's session list does the same).
+            h('div', { className: 'dsm-project' },
+              h('div', { className: 'dsm-project-header', role: 'heading', 'aria-level': 2 },
+                h('button', {
+                  type: 'button',
+                  className: 'dsm-heading-header',
+                  'aria-expanded': String(!projectsCollapsed),
+                  onClick: () => setProjectsCollapsed(value => !value),
+                },
+                h('span', { className: 'dsm-chevron', 'aria-hidden': 'true' },
+                  projectsCollapsed
+                    ? h(IconChevronRightOutlineRegular, { size: 12 })
+                    : h(IconChevronDownOutlineRegular, { size: 12 })),
+                h('span', { className: 'dsm-heading-label' }, t('section.projects')),
+                displayTree.groups.length > 0 ? h('span', { className: 'dsm-heading-count' }, String(displayTree.groups.length)) : null),
+              ),
+              projectsCollapsed ? null : (
+                workspaceReady && priorityFilter.size > 0 && displayTree.groups.length === 0 && displayTree.pinned.length === 0
+                  ? h('div', { className: 'dsm-empty' },
+                    h('div', null, t('filter.empty')),
+                    h('button', {
+                      type: 'button',
+                      className: 'dsm-empty-action',
+                      onClick: () => setPriorityFilter(new Set()),
+                    }, t('filter.clear')))
+                  : displayTree.groups.map(renderGroup)
+              ),
+            ),
           ),
         ),
-        notice ? h('div', { className: 'dsm-notice', role: 'alert', 'data-tone': notice.tone ?? 'info' }, notice.text ?? notice,
-          h('button', { type: 'button', onClick: clearNotice }, t('dialog.close'))) : null,
+        notice && typeof notice.text === 'string' && notice.text !== ''
+          ? h(Toast, {
+            key: `notice:${notice.seq ?? 0}`,
+            text: notice.text,
+            tone: notice.tone === 'success' ? 'success' : undefined,
+            holdMs: notice.tone === 'warn' ? 5000 : 3000,
+            actions: [{ label: t('dialog.close'), prefix: ' · ', onClick: clearNotice }],
+            onDone: clearNotice,
+          })
+          : null,
         h(CommandPalette, {
           open: paletteOpen,
           items: paletteItems,
@@ -6025,7 +6466,7 @@ window.__ModuleLoader__.load({
               kind: 'session',
               label: String(item.title ?? item.sessionId),
               hint: item.snippet,
-              run: () => open(item.sessionId),
+              run: () => openAndReveal(item.sessionId),
             }))).catch(() => []),
           t,
         }),
@@ -6470,6 +6911,7 @@ window.__ModuleLoader__.load({
       const priorities = priorityStore(require)
       const folders = folderStore(require)
       const workspaceArchive = archivedWorkspacesStore(require)
+      const uiState = uiStateStore(require)
       const takeover = takeoverStore(require)
       const resumeHint = resumeHintStore(require)
       // The plugin's Host Config through the shared settings surface. The settings
@@ -6579,32 +7021,55 @@ window.__ModuleLoader__.load({
         }
       })()
 
+      const uiStateActions = {
+        update: (patch) => {
+          const read = readUiState(uiState.getSnapshot())
+          if (read.mode === 'readonly') return false
+          const next = patchUiState(read.state, patch)
+          if (next === read.state) return false
+          uiState.set(next)
+          return true
+        },
+        prune: (validWorkspaceKeys, validFolderKeys) => {
+          const read = readUiState(uiState.getSnapshot())
+          if (read.mode !== 'ok') return false
+          const next = pruneUiState(read.state, validWorkspaceKeys, validFolderKeys)
+          if (next === read.state) return false
+          uiState.set(next)
+          return true
+        },
+      }
+
       // Another window's write replaces the whole value; adopt it instead of
       // letting this window's next write overwrite it with a stale snapshot.
       ctx.effect(() => {
         if (typeof window === 'undefined' || typeof window.addEventListener !== 'function') return undefined
         const onStorage = (event) => {
-          if (!event || event.key !== FOLDER_KEY) return
-          if (event.newValue === null) {
-            folders.set(FOLDER_INIT)
-            return
+          if (!event) return
+          if (event.key === FOLDER_KEY) {
+            if (event.newValue === null) { folders.set(FOLDER_INIT); return }
+            try { folders.set(JSON.parse(event.newValue)) } catch { /* ignore malformed remote value */ }
+          } else if (event.key === UI_STATE_KEY) {
+            if (event.newValue === null) { uiState.set(UI_STATE_INIT); return }
+            try { uiState.set(JSON.parse(event.newValue)) } catch { /* ignore malformed remote value */ }
           }
-          try {
-            folders.set(JSON.parse(event.newValue))
-          } catch { /* a malformed remote value is ignored; this window keeps its copy */ }
         }
         window.addEventListener('storage', onStorage)
         return () => {
           if (typeof window.removeEventListener === 'function') window.removeEventListener('storage', onStorage)
         }
-      }, 'dsh-session-manager: folder sync')
+      }, 'dsh-session-manager: storage sync')
 
       let notice = null
+      let noticeSeq = 0
       const noticeSource = {
         listeners: new Set(),
         getSnapshot: () => notice,
         subscribe(listener) { this.listeners.add(listener); return () => this.listeners.delete(listener) },
-        set(next, tone = 'info') { notice = { text: String(next), tone }; for (const listener of this.listeners) listener() },
+        set(next, tone = 'info') {
+          notice = next == null || next === '' ? null : { seq: ++noticeSeq, text: String(next), tone }
+          for (const listener of this.listeners) listener()
+        },
       }
 
       const report = (error) => {
@@ -6735,7 +7200,9 @@ window.__ModuleLoader__.load({
             priorityStore: priorities,
             folderStore: folders,
             workspaceArchiveStore: workspaceArchive,
+            uiStateStore: uiState,
             folderActions,
+            uiStateActions,
             // Priority labels are plugin-owned state, so the write lives beside the
             // store rather than in the region that renders it.
             // Bulk edits land as one store write, so a large selection repaints once.

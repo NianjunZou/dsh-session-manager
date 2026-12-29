@@ -91,6 +91,7 @@ test('the command palette is a shortcut seat, not a second store', () => {
     'dsh-plugin:dsh-session-manager:folders',
     'dsh-plugin:dsh-session-manager:resume-hint',
     'dsh-plugin:dsh-session-manager:takeover',
+    'dsh-plugin:dsh-session-manager:ui-state',
   ])
 })
 
@@ -127,32 +128,33 @@ test('search lives in the palette, not in the header', () => {
   assert.match(code, /onSearch: \(term, signal\) => Promise\.resolve\(searchSessions\(term, signal\)\)/)
 })
 
-test('the attention filter projects over the tree instead of replacing it', () => {
-  // Filters are a mode, so the mode is always visible: a chip strip under the
-  // title, not just rows inside the view menu.
-  assert.match(code, /\.dsm-filters\{[^}]*overflow-x:auto/)
-  assert.match(code, /\.dsm-chip\[data-active='true'\]\{[^}]*background:var\(--dsw-alias-state-business-primary\)/)
-  assert.match(code, /className: 'dsm-chip'/)
-  assert.match(code, /dsm-chip-clear/)
-  // It renders only in the wide region: the narrow rail returns before it.
-  assert.ok(code.indexOf("className: 'dsm-filters'") > code.indexOf('if (!wide)'))
-  // Grouping is a presentation choice over the same filtered tree, so “by
-  // priority” regroups rather than replacing the list.
-  assert.match(code, /const \[groupBy, setGroupBy\] = useState\('workspace'\)/)
+test('single-row header, flat attention queue, Toast notices, and ui-state persistence follow v0.8.0 Route A', () => {
+  // No permanent chip bar under the header; priority filters live in the View
+  // Menu and show `.dsm-active-filters` only when active.
+  assert.doesNotMatch(code, /\.dsm-filters\{/)
+  assert.doesNotMatch(code, /\.dsm-notice\{/)
+  assert.match(code, /\.dsm-head-attention/)
+  assert.match(code, /className: 'dsm-head-attention'/)
+  assert.match(code, /className: 'dsm-active-filters'/)
+  assert.match(code, /id: `filterLevel:\$\{level\}`/)
+  assert.match(code, /className: 'dsm-queue-head'/)
+  assert.ok(code.indexOf("className: 'dsm-active-filters'") > code.indexOf('if (!wide)'))
+  // Grouping is a presentation choice over the same tree, persisted via uiStateStore.
+  assert.match(code, /const groupBy = uiState\.groupBy/)
   assert.match(code, /const displayTree = useMemo/)
-  assert.match(code, /if \(groupBy !== 'priority'\) return filteredTree/)
-  // The structure stays visible: only rows that fail the filter, and groups they
-  // empty out, drop away. Review-later and auto-archive were removed in 0.6.0,
-  // so neither may keep a store key. The priority filter uses the same projection.
+  assert.match(code, /if \(groupBy !== 'priority'\) return priorityFilteredTree/)
   assert.match(code, /const priorityFilteredTree = useMemo/)
   assert.match(code, /const visibleBaseIds = useMemo/)
-  assert.match(code, /const filteredTree = useMemo/)
-  assert.match(code, /const keep = \(id\) => needsAttentionSet\.has\(id\)/)
   assert.match(code, /if \(priorityFilter\.size === 0\) return tree/)
-  assert.match(code, /const \[priorityFilter, setPriorityFilter\] = useState/)
-  assert.match(code, /onClick: \(\) => setAttentionOnly\(value => !value\)/)
+  assert.doesNotMatch(code, /setAttentionOnly/)
+  assert.doesNotMatch(code, /setLevelCollapsed/)
   assert.doesNotMatch(code, /dsh-plugin:dsh-session-manager:review-later/)
   assert.doesNotMatch(code, /dsh-plugin:dsh-session-manager:auto-archive/)
+  // Native Toast + null notice fix + native scroller & context menu hooks.
+  assert.match(code, /notice = next == null \|\| next === '' \? null : \{ seq: \+\+noticeSeq, text: String\(next\), tone \}/)
+  assert.match(code, /h\(Toast, \{\s*\n\s*key: `notice:\$\{notice\.seq \?\? 0\}`/)
+  assert.match(code, /useSectionScroller/)
+  assert.match(code, /useContextMenu/)
 })
 
 test('every required cordis service is actually used by the plugin', () => {
@@ -275,7 +277,7 @@ test('row typography and metrics match the shipped browsing rows', () => {
   assert.match(code, /\.dsm-heading-row,\.dsm-project-header\{[^}]*position:sticky;top:0/)
   assert.match(code, /background:var\(--dsw-specific-sidebar-fill\)/)
   // macOS keeps the sidebar glass: no opaque slab, a faint label wash + blur.
-  assert.match(code, /\[data-platform='darwin'\] \.dsm-section-row\{[^}]*backdrop-filter:blur\(14px\)/)
+  assert.match(code, /\[data-platform='darwin'\][^}]*\.dsm-section-row[^}]*backdrop-filter:blur\(14px\)/)
   assert.match(code, /\[data-platform='darwin'\] \.dsm-heading-row,\[data-platform='darwin'\] \.dsm-project-header/)
   // The fixed sections are headings: a 28px caption band on the raised surface,
   // never the 32px primary-weight row a workspace directory gets.
@@ -285,7 +287,10 @@ test('row typography and metrics match the shipped browsing rows', () => {
   assert.match(code, /\.dsm-slot\{[^}]*width:16px;height:20px/)
   // Radius and color come from shipped tokens rather than literals.
   assert.match(code, /border-radius:var\(--dsw-radius-md\)/)
-  assert.equal(/#[0-9a-fA-F]{6}/.test(code.slice(code.indexOf('const css = `'), code.indexOf('`\n\n/**'))), false)
+  const cssStart = code.indexOf('const css = `')
+  const cssEnd = code.indexOf('\n    `\n', cssStart)
+  assert.ok(cssEnd > cssStart, 'css literal must stay inspectable in the bundle')
+  assert.equal(/#[0-9a-fA-F]{6}/.test(code.slice(cssStart, cssEnd)), false)
 })
 
 test('priority is a filter plus a bulk action, not a separate view', () => {
@@ -369,7 +374,7 @@ test('status is one dot in the shipped vocabulary, with the detail as its title'
   assert.match(code, /const description = label\.join\('，'\)/)
   assert.match(code, /className: 'dsm-dot-slot',\s*\n\s*title: description/)
   assert.match(code, /'data-dot': resting \? 'none' : plan\.primary/)
-  assert.match(code, /\.dsm-dot-slot\{position:relative\}/)
+  assert.match(code, /\.dsm-dot-slot\{[^}]*position:relative\}/)
   assert.match(code, /\.dsm-dot-slot::after\{content:'';position:absolute;inset:-6px -2px\}/)
   // The composition sentence is built from the split roster counts, so the single
   // dot can still say "1 个子会话的后台任务" on hover.
@@ -423,12 +428,14 @@ test('the pure core stays dependency-free so the build can inline it', () => {
 
 test('the shipped bundle matches a fresh build of the authored sources', () => {
   const sources = readdirSync(new URL('../src/client/', import.meta.url)).sort()
-  assert.deepEqual(sources, ['body.js', 'core.js'])
-  // The generated file must carry the inlined core inside the factory.
+  assert.deepEqual(sources, ['body.js', 'copy.js', 'core.js', 'styles.js'])
+  // The generated file must carry the inlined core, copy, and styles inside the factory.
   const bodyStart = code.indexOf('factory: (require) => {')
   const coreStart = code.indexOf('function snapshotOf(store)')
   assert.ok(coreStart > bodyStart, 'core must be inlined inside the factory')
-  assert.ok(code.indexOf('const React = require(\'react\')') > coreStart, 'core precedes the view body')
+  assert.ok(code.indexOf('const zh = {') > coreStart, 'copy precedes styles')
+  assert.ok(code.indexOf('const css = `') > code.indexOf('const zh = {'), 'styles follow copy')
+  assert.ok(code.indexOf('const React = require(\'react\')') > code.indexOf('const css = `'), 'view body follows styles')
 })
 
 test('folder state uses its own versioned key and lives on the injection face', () => {
@@ -453,7 +460,7 @@ test('folder sections are not workspace drag groups and their header is not stic
 })
 
 test('the folder renderer is wired into the row dependency table and the declaration stays minimal', () => {
-  assert.match(code, /folderOptionsCache, handleAssignFolder,/)
+  assert.match(code, /folderOptionsCache, getContextMenuTriggerProps,\s*\n\s*handleAssignFolder,/)
   assert.match(code, /const inject = \['slots', 'sessions', 'workspaces', 'uiWorkspace', 'locale'\]/)
   // DSH 0.4.0 stopped seeding ui-primitives into the shell: the one non-seed
   // module the bundle requires now needs its arrival edge, and nothing else.
@@ -516,9 +523,9 @@ test('bulk selection is scoped to one workspace and files in one write', () => {
   assert.match(code, /folderActions\.assignMany\(workspaceId, ids, folderId === FOLDER_UNFILED \? null : folderId/)
   assert.match(code, /'bulk\.moveTo'/)
   assert.match(code, /'bulk\.scope'/)
-  // The bar is a tree-view mode: the attention and priority views own their own
-  // selections and must not stack a second bar.
-  assert.match(code, /bulk !== null \? h\('div', \{ className: 'dsm-bulk' \}/)
+  // The bar is a tree-view mode: the attention and archive views own their own
+  // surfaces and must not stack a bulk bar.
+  assert.match(code, /bulk !== null && !attentionOpen && !workspaceArchiveView \? h\('div', \{ className: 'dsm-bulk' \}/)
 })
 
 test('selection mode is entered and left from the same workspace menu entry', () => {
@@ -531,7 +538,7 @@ test('selection mode is entered and left from the same workspace menu entry', ()
 test('the workspace row keeps two lit seats: the menu and the create seat', () => {
   // Each seat reserved 28px of name width even while its button was invisible at
   // rest, which is what turned workspace names into ellipsis in a ~230px sidebar.
-  const rowAt = code.indexOf("h('div', { className: heading ? 'dsm-heading-row' : 'dsm-section-row' }")
+  const rowAt = code.indexOf("h('div', { className: heading ? 'dsm-heading-row' : 'dsm-section-row'")
   assert.ok(rowAt > 0, 'the workspace row render must stay addressable')
   const row = code.slice(rowAt, code.indexOf('expanded ? h(', rowAt))
   assert.match(row, /menu \?\? null/)
@@ -542,7 +549,7 @@ test('the workspace row keeps two lit seats: the menu and the create seat', () =
   // Both remaining seats are lit at rest: the menu carries every action, and new
   // session is the row's primary one.
   assert.match(code, /\.dsm-workspace-start\{margin-left:4px\}/)
-  assert.match(code, /\.dsm-workspace-menu\{opacity:\.55\}/)
+  assert.match(code, /\.dsm-workspace-menu\{opacity:\.72\}/)
 })
 
 test('a rejected rename shows the host reason instead of an inert dialog', () => {
