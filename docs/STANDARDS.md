@@ -2,9 +2,9 @@
 id: dsh-session-manager-standards
 title: '研发合规基线、文档规范与迭代升级 SOP'
 status: active
-version: 0.7.1
+version: 0.8.0
 target_host: 'DeepSeek Harness >=0.3.0-rc.1 <0.5.0-0'
-updated: 2026-12-29
+updated: 2026-12-30
 ---
 
 # 研发合规基线、文档规范与迭代升级 SOP
@@ -48,3 +48,4 @@ updated: 2026-12-29
 
 1. 使用 `DSH_SOURCE=<dsh-checkout> npm run verify:align` 核验目标 DSH 版本下的槽位、图标、`Menu` 与服务 API 签名。
 2. 同范围兼容调整只需复跑对齐验证与回归测试；跨 minor 线需先更新 [CONTRACTS.md](CONTRACTS.md) 与 `package.json` 中的 `engines.dsh` / `peerDependencies` 范围，并递增版本号发布。
+3. **npm 发布频道约定**：正式稳定版仅发布至 `latest`（`npm publish --registry=https://registry.npmjs.org/ --access=public --tag latest`）；仅在发布带 SemVer 预发布后缀的版本（`-rc.*` / `-beta.*` / `-alpha.*`）时按需使用 `--tag next`（或 `--tag alpha`），供 DSH 插件页「显示预发布版本」检验，避免在正式版上常驻易过期的重复 `next` 标签。

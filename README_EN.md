@@ -28,6 +28,8 @@ It registers an exclusive, reversible React occupant on the official `sidebar.wo
 
 Install `@pianner/dsh-session-manager` via DSH **Plugins → Add Plugin**, or point a local development profile to this repository root after running:
 
+- **Release channels**: Stable releases (e.g. `0.8.0`) publish to the npm `latest` dist-tag only so DSH surfaces updates automatically. Prereleases (`-rc.*` / `-beta.*`, e.g. early compatibility previews for an upcoming DSH line) publish on demand with `--tag next` and appear in DSH under **Show prereleases**; stable versions do not keep a duplicate `next` tag.
+
 ```bash
 npm ci
 npm run build         # build client/client.js from src/client/{core,copy,styles,body}.js
