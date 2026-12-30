@@ -51,7 +51,7 @@ test('the region is fully operable from the keyboard', () => {
   // Blocks are real buttons, so Space/Enter toggle them natively.
   assert.match(code, /'button', \{\s*type: 'button',\s*className: 'dsm-section-header'/)
   // Focus stays visible on rows, action buttons and block headers.
-  assert.match(code, /\.dsm-row:focus-visible,\.dsm-action:focus-visible,\.dsm-section-header:focus-visible\{outline:2px solid var\(--dsw-alias-focus-ring\)/)
+  assert.match(code, /\.dsm-row:focus-visible,\.dsm-action:focus-visible,\.dsm-section-header:focus-visible\{outline:var\(--dsw-focus-ring-width\) solid var\(--dsw-focus-ring-color,var\(--dsw-alias-state-business-primary\)\)/)
 })
 
 test('a truncated title still exposes its full text', () => {

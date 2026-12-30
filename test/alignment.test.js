@@ -222,7 +222,7 @@ test('every host service method we call exists with the arity we use', { skip },
   assert.match(sessionService, /searchStream\(\s*request: SessionSearchStreamRequest,\s*signal: AbortSignal,?\s*\): AsyncIterable<SessionSearchFrame>/)
   assert.match(sessionService, /readonly searchResultLimit = SESSION_SEARCH_RESULT_LIMIT/)
   const sessionTypes = read('packages/api/session-controller/src/types.ts')
-  assert.match(sessionTypes, /export interface SessionSearchItem \{\s*sessionId: SessionId\s*(?:readonly )?snippet: string/)
+  assert.match(sessionTypes, /export interface SessionSearchItem \{[\s\S]*?sessionId: SessionId[\s\S]*?(?:readonly )?snippet: string/)
   // The generation-scoped accessor is generic, hence `using<T>(`.
   const sessions = read('packages/api/session-controller/src/client/sessions/service.ts')
   assert.match(sessions, /async using<T>\(/)
@@ -231,7 +231,7 @@ test('every host service method we call exists with the arity we use', { skip },
 
 test('the hooks and primitives we bind are still exported', { skip }, () => {
   const primitives = read('packages/client/ui-primitives/src/client/index.ts')
-  for (const exported of ['StateDot', 'Menu', 'Modal', 'Toast']) {
+  for (const exported of ['StateDot', 'Menu', 'MenuSurface', 'Modal', 'Button', 'Input', 'Switch', 'SegmentedControl', 'Pill', 'Tag', 'SettingsForm', 'Toast', 'writeClipboard']) {
     assert.ok(new RegExp(`export \\{[^}]*\\b${exported}\\b`).test(primitives), `${exported} is gone`)
   }
   const stateDot = read('packages/client/ui-primitives/src/client/StateDot.tsx')

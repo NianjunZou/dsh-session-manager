@@ -31,7 +31,8 @@ const primitives = require('@deepseek-ai/dsh-client-ui-primitives')
 const {
   // `Toast` is the shell's own transient banner: it portals to the body, so the
   // one-time hint after yielding is not clipped by the sidebar foot.
-  StateDot, Menu, Modal, SettingsForm, Toast,
+  Button, Input, Menu, MenuSurface, Modal, Pill, SegmentedControl, SettingsForm, StateDot, Switch, Tag, Toast,
+  writeClipboard: writeClipboardPrimitive,
   // The shipped icon set: text glyphs read as a different weight and baseline
   // than every other affordance in the shell, which is what makes a region
   // look foreign.
@@ -683,6 +684,11 @@ function hoverTitle(title, workspaceLabel, summary, modelLine) {
  * @returns {Promise<void>} resolves once copied, rejects otherwise.
  */
 function writeClipboard(text) {
+  if (typeof writeClipboardPrimitive === 'function') {
+    return Promise.resolve(writeClipboardPrimitive(text)).then((ok) => {
+      if (ok === false) throw new Error('copy unavailable')
+    })
+  }
   if (navigator.clipboard?.writeText) return navigator.clipboard.writeText(text)
   return new Promise((resolve, reject) => {
     const area = document.createElement('textarea')
@@ -1425,19 +1431,24 @@ function FolderDialog({ request, folders, reserved, onSubmit, onCancel, t }) {
   if (request.mode === 'delete') {
     return h(Modal, {
       open: true,
+      tone: 'warning',
       onClose: onCancel,
       title: t('folders.deleteTitle'),
       closeLabel: t('dialog.close'),
+      footer: [
+        h(Button, { key: 'cancel', variant: 'ghost', onClick: onCancel }, t('dialog.cancel')),
+        h(Button, {
+          key: 'confirm',
+          variant: 'primary',
+          className: 'dsm-danger',
+          'data-modal-autofocus': true,
+          disabled: busy,
+          onClick: () => { if (!busy) { setBusy(true); onSubmit(request) } },
+        }, t('folders.deleteConfirm')),
+      ],
     },
     h('div', { className: 'dsm-dialog-body' },
       t('folders.deleteBody', { name: request.name ?? '', n: request.count ?? 0 })),
-    h('div', { className: 'dsm-dialog-actions' },
-      h('button', { type: 'button', onClick: onCancel }, t('dialog.cancel')),
-      h('button', {
-        type: 'button',
-        className: 'dsm-danger',
-        onClick: () => { if (!busy) { setBusy(true); onSubmit(request) } },
-      }, t('folders.deleteConfirm'))),
     )
   }
 
@@ -1466,25 +1477,31 @@ function FolderDialog({ request, folders, reserved, onSubmit, onCancel, t }) {
     onClose: onCancel,
     title: request.mode === 'rename' ? t('folders.renameTitle') : t('folders.createTitle'),
     closeLabel: t('dialog.close'),
+    footer: [
+      h(Button, { key: 'cancel', variant: 'ghost', onClick: onCancel }, t('dialog.cancel')),
+      h(Button, {
+        key: 'save',
+        variant: 'primary',
+        disabled: busy,
+        onClick: submit,
+      }, t('dialog.save')),
+    ],
   },
   h('form', {
     className: 'dsm-rename-form',
     onSubmit: (event) => { event.preventDefault(); submit() },
   },
-  h('label', null, t('folders.nameLabel'),
-    h('input', {
+  h('label', { className: 'dsm-dialog-field' }, t('folders.nameLabel'),
+    h(Input, {
       className: 'dsm-rename-input',
       value,
-      autoFocus: true,
+      'data-modal-autofocus': true,
       required: true,
       placeholder: t('folders.namePlaceholder'),
       onChange: (event) => { setValue(event.target.value); setError(undefined) },
     })),
   request.mode === 'create' ? h('p', { className: 'dsm-dialog-hint' }, t('folders.createHint')) : null,
   error === undefined ? null : h('div', { className: 'dsm-dialog-error', role: 'alert' }, t(`folders.error.${error}`)),
-  h('div', { className: 'dsm-dialog-actions' },
-    h('button', { type: 'button', onClick: onCancel }, t('dialog.cancel')),
-    h('button', { type: 'submit', disabled: busy }, t('dialog.save'))),
   ))
 }
 
@@ -1791,8 +1808,9 @@ function SubagentDropdown({ rootId, currentId, variant, title, openTitle, useSes
       running > 0 ? h(StateDot, { state: 'ongoing' }) : null),
     h('span', { key: 'count', className: 'dsm-sa-count' }, countLabel)])
 
-  const panel = open && place !== null ? h('div', {
+  const panel = open && place !== null ? h(MenuSurface, {
     ref: panelRef,
+    compact: true,
     className: 'dsm-sa-panel',
     role: 'dialog',
     tabIndex: -1,
@@ -3387,18 +3405,14 @@ function SessionManagerRegion(props) {
       ),
       h('span', { className: 'dsm-bulk-hint' }, t('bulk.scope')),
     ) : null,
-    h('div', {
-      className: 'dsm-body',
-      'data-filter': archivedFilter,
-      ref: bindBodyRef,
-      onScroll: (event) => { scrollMemory.set(viewKey, event.currentTarget.scrollTop) },
-    },
+    h('div', { className: 'dsm-body', 'data-filter': archivedFilter, ref: bindBodyRef, onScroll: (event) => { scrollMemory.set(viewKey, event.currentTarget.scrollTop) } },
       // --- workspace archive view: what this plugin currently hides ----------
       workspaceArchiveView ? h(React.Fragment, null,
         h('div', { className: 'dsm-queue-head' },
           h('span', { className: 'dsm-queue-title' }, t('view.workspaceArchiveOpen')),
-          h('button', {
-            type: 'button',
+          h(Button, {
+            size: 'sm',
+            variant: 'outline',
             className: 'dsm-queue-back',
             onClick: () => setWorkspaceArchiveView(false),
           }, t('attention.back'))),
@@ -3418,8 +3432,9 @@ function SessionManagerRegion(props) {
           }, workspace.title || workspace.path || workspace.workspaceId),
           h('span', { className: 'dsm-archive-count' },
             t('workspaceArchive.sessions', { n: (workspace.sessionIds || []).length })),
-          h('button', {
-            type: 'button',
+          h(Button, {
+            size: 'sm',
+            variant: 'outline',
             className: 'dsm-archive-restore',
             onClick: () => setWorkspaceArchived(workspace.workspaceId, false),
           }, t('workspaceArchive.restore')),
@@ -3430,8 +3445,9 @@ function SessionManagerRegion(props) {
             'data-orphan': 'true',
           },
           h('span', { className: 'dsm-archive-label' }, id),
-          h('button', {
-            type: 'button',
+          h(Button, {
+            size: 'sm',
+            variant: 'outline',
             className: 'dsm-archive-restore',
             onClick: () => setWorkspaceArchived(id, false),
           }, t('workspaceArchive.restore')),
@@ -3440,16 +3456,18 @@ function SessionManagerRegion(props) {
       ) : attentionOpen ? h(React.Fragment, null,
         h('div', { className: 'dsm-queue-head' },
           h('span', { className: 'dsm-queue-title' }, `${t('attention.title')} (${needsAttention.length})`),
-          h('button', {
-            type: 'button',
+          h(Button, {
+            size: 'sm',
+            variant: 'outline',
             className: 'dsm-queue-back',
             onClick: () => setAttentionOpen(false),
           }, t('attention.back'))),
         needsAttention.length === 0
           ? h('div', { className: 'dsm-empty' },
             h('div', null, t('attention.none')),
-            h('button', {
-              type: 'button',
+            h(Button, {
+              size: 'sm',
+              variant: 'ghost',
               className: 'dsm-empty-action',
               onClick: () => setAttentionOpen(false),
             }, t('attention.back')))
@@ -3481,8 +3499,9 @@ function SessionManagerRegion(props) {
         workspaceReady ? (displayTree.groups.length === 0 && displayTree.pinned.length === 0 && priorityFilter.size === 0
           ? h('div', { className: 'dsm-empty' },
             h('div', null, t('empty.none')),
-            h('button', {
-              type: 'button',
+            h(Button, {
+              size: 'sm',
+              variant: 'ghost',
               className: 'dsm-empty-action',
               onClick: () => { addWorkspace().catch(reportFailure) },
             }, t('action.addWorkspace')))
@@ -3511,8 +3530,9 @@ function SessionManagerRegion(props) {
             workspaceReady && priorityFilter.size > 0 && displayTree.groups.length === 0 && displayTree.pinned.length === 0
               ? h('div', { className: 'dsm-empty' },
                 h('div', null, t('filter.empty')),
-                h('button', {
-                  type: 'button',
+                h(Button, {
+                  size: 'sm',
+                  variant: 'ghost',
                   className: 'dsm-empty-action',
                   onClick: () => setPriorityFilter(new Set()),
                 }, t('filter.clear')))
@@ -3552,20 +3572,17 @@ function SessionManagerRegion(props) {
     // has no inline undo, and the count is the whole point of the question.
     h(Modal, {
       open: bulkConfirm !== null,
+      tone: 'warning',
       onClose: () => setBulkConfirm(null),
       title: t('bulk.confirmTitle'),
       closeLabel: t('dialog.close'),
-    }, h('div', { className: 'dsm-confirm' },
-      h('p', { className: 'dsm-confirm-body' }, t('bulk.confirmBody', { n: bulkConfirm?.length ?? 0 })),
-      h('div', { className: 'dsm-confirm-actions' },
-        h('button', {
-          type: 'button',
-          className: 'dsm-confirm-cancel',
-          onClick: () => setBulkConfirm(null),
-        }, t('dialog.cancel')),
-        h('button', {
-          type: 'button',
+      footer: [
+        h(Button, { key: 'cancel', variant: 'ghost', onClick: () => setBulkConfirm(null) }, t('dialog.cancel')),
+        h(Button, {
+          key: 'confirm',
+          variant: 'primary',
           className: 'dsm-confirm-danger',
+          'data-modal-autofocus': true,
           onClick: () => {
             const ids = bulkConfirm ?? []
             setBulkConfirm(null)
@@ -3574,15 +3591,26 @@ function SessionManagerRegion(props) {
             }).catch(reportFailure)
           },
         }, t('bulk.confirmAction')),
-      ),
-    )),
+      ],
+    }, h('p', { className: 'dsm-confirm-body' }, t('bulk.confirmBody', { n: bulkConfirm?.length ?? 0 }))),
     // Workspace projection archive is reversible but surprising on a single
     // click; ask first and call out hidden sessions that are active or waiting.
     h(Modal, {
       open: workspaceArchiveConfirm !== null,
+      tone: 'warning',
       onClose: () => setWorkspaceArchiveConfirm(null),
       title: t('workspaceArchive.confirmTitle'),
       closeLabel: t('dialog.close'),
+      footer: [
+        h(Button, { key: 'cancel', variant: 'ghost', onClick: () => setWorkspaceArchiveConfirm(null) }, t('dialog.cancel')),
+        h(Button, {
+          key: 'confirm',
+          variant: 'primary',
+          className: 'dsm-confirm-danger',
+          'data-modal-autofocus': true,
+          onClick: confirmArchiveWorkspace,
+        }, t('workspaceArchive.confirmAction')),
+      ],
     }, h('div', { className: 'dsm-confirm' },
       h('p', { className: 'dsm-confirm-body' },
         t('workspaceArchive.confirmBody', {
@@ -3593,18 +3621,6 @@ function SessionManagerRegion(props) {
         ? h('p', { className: 'dsm-confirm-body' },
           t('workspaceArchive.confirmActive', { n: workspaceArchiveConfirm.active }))
         : null,
-      h('div', { className: 'dsm-confirm-actions' },
-        h('button', {
-          type: 'button',
-          className: 'dsm-confirm-cancel',
-          onClick: () => setWorkspaceArchiveConfirm(null),
-        }, t('dialog.cancel')),
-        h('button', {
-          type: 'button',
-          className: 'dsm-confirm-danger',
-          onClick: confirmArchiveWorkspace,
-        }, t('workspaceArchive.confirmAction')),
-      ),
     )),
     h(FolderDialog, {
       request: folderDialog,
@@ -3691,10 +3707,11 @@ function CommandPalette({ open, items, onClose, onSearch, t }) {
     title: t('palette.title'),
     closeLabel: t('dialog.close'),
   }, h('div', { className: 'dsm-palette' },
-    h('input', {
+    h(Input, {
+      icon: h(IconSearchOutlineRegular, { size: 15 }),
       className: 'dsm-palette-input',
       value: String(query ?? ''),
-      autoFocus: true,
+      'data-modal-autofocus': true,
       placeholder: t('palette.placeholder'),
       'aria-label': t('palette.title'),
       onChange: (event) => { setQuery(event.target.value); setIndex(0) },
@@ -3768,15 +3785,24 @@ function RenameDialog({ request, onSubmit, onCancel, t }) {
     onClose: onCancel,
     title: t(renamingWorkspace ? 'dialog.renameWorkspaceTitle' : 'dialog.renameTitle'),
     closeLabel: t('dialog.close'),
+    footer: [
+      h(Button, { key: 'cancel', variant: 'ghost', onClick: onCancel }, t('dialog.cancel')),
+      h(Button, {
+        key: 'save',
+        variant: 'primary',
+        disabled: busy,
+        onClick: () => { void submit() },
+      }, t('dialog.save')),
+    ],
   }, h('form', {
     className: 'dsm-rename-form',
     onSubmit: (event) => { event.preventDefault(); void submit() },
   },
-  h('label', null, t(renamingWorkspace ? 'dialog.workspaceNameLabel' : 'dialog.nameLabel'),
-    h('input', {
+  h('label', { className: 'dsm-dialog-field' }, t(renamingWorkspace ? 'dialog.workspaceNameLabel' : 'dialog.nameLabel'),
+    h(Input, {
       className: 'dsm-rename-input',
       value,
-      autoFocus: true,
+      'data-modal-autofocus': true,
       required: true,
       onChange: event => setValue(event.target.value),
     })),
@@ -3803,9 +3829,6 @@ function RenameDialog({ request, onSubmit, onCancel, t }) {
     return h('div', { className: 'dsm-dialog-error', role: 'alert' }, text,
       failure.kind === 'other' ? null : h('div', { className: 'dsm-dialog-detail' }, error))
   })(),
-  h('div', { className: 'dsm-dialog-actions' },
-    h('button', { type: 'button', onClick: onCancel }, t('dialog.cancel')),
-    h('button', { type: 'submit', disabled: busy }, t('dialog.save'))),
   ))
 }
 
@@ -3876,59 +3899,57 @@ function SessionManagerConfigPage({ t, scope, takeover, setTakeover }) {
   const choice = (key, labelKey, values, labelOf) => h('div', { className: 'dsm-config-group', key },
     h('div', { className: 'dsm-config-label' }, t(labelKey)),
     h('div', { className: 'dsm-config-hint' }, t(`${labelKey}Hint`)),
-    h('div', {
-      className: 'dsm-config-options',
-      role: 'radiogroup',
-      'aria-label': t(labelKey),
-    }, values.map(value => h('label', {
-      key: value,
-      className: 'dsm-config-option',
-      'data-checked': staged[key] === value ? 'true' : undefined,
-    },
-    h('input', {
-      type: 'radio',
-      name: `dsm-config-${key}`,
-      value,
-      checked: staged[key] === value,
+    h(SegmentedControl, {
+      id: `dsm-config-${key}`,
+      label: t(labelKey),
+      value: String(staged[key]),
       disabled: !writable || saving,
-      onChange: () => change(key, value),
-    }),
-    h('span', null, t(labelOf(value))))))
-  )
-  return h(SettingsForm, {
-    labels: {
-      unavailable: t('config.unavailable'),
-      readOnly: t('config.readonly'),
-      saveFailed: t('config.saveFailed'),
-      save: t('config.save'),
-      saving: t('config.saving'),
+      options: values.map(value => ({
+        value: String(value),
+        label: t(labelOf(value)),
+      })),
+      onChange: (next) => change(key, key === 'pageSize' ? Number(next) : next),
+    }))
+  return h('div', { className: 'dsm-config-shell' },
+    h(SettingsForm, {
+      flushStart: true,
+      labels: {
+        unavailable: t('config.unavailable'),
+        readOnly: t('config.readonly'),
+        saveFailed: t('config.saveFailed'),
+        save: t('config.save'),
+        saving: t('config.saving'),
+      },
+      state: { available: status === 'ready', writable, dirty, invalid: false, saving, failed },
+      onSave: save,
+      onDiscard: () => { setDraft(null); setFailed(false) },
     },
-    state: { available: status === 'ready', writable, dirty, invalid: false, saving, failed },
-    onSave: save,
-    onDiscard: () => { setDraft(null); setFailed(false) },
-  },
-  h('div', { className: 'dsm-config-root' },
-    h('p', { className: 'dsm-config-intro' }, t('config.intro')),
-    choice('indent', 'config.indent', APPEARANCE_PRESETS.indent, value => `config.indent.${value}`),
-    choice('density', 'config.density', APPEARANCE_PRESETS.density, value => `config.density.${value}`),
-    choice('pageSize', 'config.pageSize', PAGE_SIZE_PRESETS, value => `config.pageSize.${value}`),
-    h('button', {
-      type: 'button',
-      className: 'dsm-config-reset',
-      disabled: !writable || saving || isDefaultConfig(staged),
-      onClick: () => { setDraft({ ...CONFIG_DEFAULT }); setFailed(false) },
-    }, t('config.reset')),
-    h('div', { className: 'dsm-config-group' },
-      h('div', { className: 'dsm-config-label' }, t('config.takeover')),
-      h('div', { className: 'dsm-config-hint' }, t('config.takeoverHint')),
-      h('div', { className: 'dsm-config-hint' }, takeoverOn ? t('config.takeoverOn') : t('config.takeoverOff')),
-      h('button', {
-        type: 'button',
-        className: 'dsm-config-takeover',
-        'aria-pressed': String(takeoverOn),
-        onClick: () => setTakeover(takeoverOn === false),
-      }, takeoverOn ? t('toggle.yield') : t('toggle.resume'))),
-    h('p', { className: 'dsm-config-note' }, t('config.note'))))
+    h('div', { className: 'dsm-config-root' },
+      h('p', { className: 'dsm-config-intro' }, t('config.intro')),
+      h('div', { className: 'dsm-config-panel' },
+        choice('indent', 'config.indent', APPEARANCE_PRESETS.indent, value => `config.indent.${value}`),
+        choice('density', 'config.density', APPEARANCE_PRESETS.density, value => `config.density.${value}`),
+        choice('pageSize', 'config.pageSize', PAGE_SIZE_PRESETS, value => `config.pageSize.${value}`)),
+      h(Button, {
+        size: 'sm',
+        variant: 'outline',
+        className: 'dsm-config-reset',
+        disabled: !writable || saving || isDefaultConfig(staged),
+        onClick: () => { setDraft({ ...CONFIG_DEFAULT }); setFailed(false) },
+      }, t('config.reset')))),
+    h('div', { className: 'dsm-config-panel' },
+      h('div', { className: 'dsm-config-takeover-row' },
+        h('div', { className: 'dsm-config-takeover-text' },
+          h('div', { className: 'dsm-config-label' }, t('config.takeover')),
+          h('div', { className: 'dsm-config-hint' }, t('config.takeoverHint')),
+          h('div', { className: 'dsm-config-hint' }, takeoverOn ? t('config.takeoverOn') : t('config.takeoverOff'))),
+        h(Switch, {
+          className: 'dsm-config-takeover',
+          checked: takeoverOn,
+          label: t('config.takeover'),
+          onChange: (next) => setTakeover(next),
+        })),
+      h('p', { className: 'dsm-config-note' }, t('config.note'))))
 }
 
 /** Required client services; `jobs` is fetched lazily because a build may omit it. */
@@ -4370,13 +4391,13 @@ function apply(ctx) {
       key: BUNDLE_ID,
       locale: NS,
       registrant: '@pianner/dsh-session-manager',
-    }, props => h(SessionManagerConfigPage, {
-      ...props,
-      t: hostT,
-      scope,
-      takeover,
-      setTakeover: next => takeover.set({ mode: next ? 'on' : 'off' }),
-    }))), 'dsh-session-manager: plugin configuration')
+      inject: () => ({
+        t: hostT,
+        scope,
+        takeover,
+        setTakeover: next => takeover.set({ mode: next ? 'on' : 'off' }),
+      }),
+    }, SessionManagerConfigPage)), 'dsh-session-manager: plugin configuration')
   })
 
   // The desktopFiles Remote's availability check gates the row menu's reveal

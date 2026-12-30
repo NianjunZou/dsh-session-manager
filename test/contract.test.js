@@ -51,10 +51,13 @@ function createReact() {
       current = previous
       return walk(rendered)
     }
+    const footerChildren = element.props.footer === undefined
+      ? []
+      : (Array.isArray(element.props.footer) ? element.props.footer : [element.props.footer]).map(walk).filter(Boolean)
     return {
       type: element.type,
-      props: element.props,
-      children: element.props.children.map(walk).filter(Boolean),
+      props: { ...element.props, footer: footerChildren },
+      children: [...element.props.children.map(walk).filter(Boolean), ...footerChildren],
     }
   }
 
@@ -172,8 +175,11 @@ function loadBundle() {
       // in the rendered tree (which dot state, which menu rows).
       const marker = name => props => ({ type: `stub-${name}`, props: props || {}, children: [] })
       const base = {
-        StateDot: marker('statedot'), Menu: marker('menu'), Modal: marker('modal'),
+        StateDot: marker('statedot'), Menu: marker('menu'), MenuSurface: marker('menu-surface'), Modal: marker('modal'),
+        Button: marker('button'), Input: marker('input'), Switch: marker('switch'),
+        SegmentedControl: marker('segmented-control'), Pill: marker('pill'), Tag: marker('tag'),
         SettingsForm: marker('settings-form'), Toast: marker('toast'),
+        writeClipboard: async (text) => { clipboardWrites.push(text); return true },
       }
       // Every `Icon*` export is one marker component, so the lane can tell a
       // real icon seat from a text glyph.
@@ -1072,32 +1078,36 @@ test('the plugin page stages and saves the Host Config in one revision-fenced wr
   const page = applied.registrations.find(entry => entry.options.name === 'plugins.bundle.config')
   assert.ok(page, 'the bundle registers its own configuration page')
   assert.equal(page.options.key, '@pianner/dsh-session-manager')
-  const renderPage = () => applied.react.render(page.Component, { view: 'page' }).tree
+  const renderPage = () => applied.react.render(page.Component, { view: 'page', ...(page.options.inject?.() ?? {}) }).tree
   const formOf = tree => {
     let found = null
     walk(tree, node => { if (node.type === 'stub-settings-form') found = node })
     return found
   }
-  const radiosOf = tree => {
+  const controlsOf = tree => {
     const found = []
-    walk(tree, node => { if (node.props?.type === 'radio') found.push(node) })
+    walk(tree, node => { if (node.type === 'stub-segmented-control') found.push(node) })
     return found
   }
 
   let tree = renderPage()
-  const compact = radiosOf(tree).find(node => node.props.name === 'dsm-config-indent' && node.props.value === 'compact')
-  assert.ok(compact, 'the page offers the compact indent as a radio')
-  assert.equal(compact.props.checked, false)
-  compact.props.onChange()
+  const indentCtrl = controlsOf(tree).find(node => node.props.id === 'dsm-config-indent')
+  assert.ok(indentCtrl, 'the page renders SegmentedControl for indent')
+  assert.equal(indentCtrl.props.value, 'standard')
+  indentCtrl.props.onChange('compact')
   tree = renderPage()
-  const size8 = radiosOf(tree).find(node => node.props.name === 'dsm-config-pageSize' && node.props.value === 8)
-  assert.ok(size8, 'the page offers 8 rows per block')
-  size8.props.onChange()
+  const pageSizeCtrl = controlsOf(tree).find(node => node.props.id === 'dsm-config-pageSize')
+  assert.ok(pageSizeCtrl, 'the page renders SegmentedControl for pageSize')
+  pageSizeCtrl.props.onChange('8')
   tree = renderPage()
   const form = formOf(tree)
+  assert.equal(form.props.flushStart, true)
   assert.equal(form.props.state.available, true)
   assert.equal(form.props.state.writable, true)
   assert.equal(form.props.state.dirty, true)
+  const takeoverSwitches = []
+  walk(tree, node => { if (node.type === 'stub-switch' && node.props?.className === 'dsm-config-takeover') takeoverSwitches.push(node) })
+  assert.equal(takeoverSwitches.length, 1, 'takeover renders as official Switch outside SettingsForm save draft')
   form.props.onSave()
   await new Promise(resolve => setImmediate(resolve))
   assert.deepEqual(plain(scope.writes), [[[
@@ -1130,11 +1140,11 @@ test('a read-only settings document disables the controls and never writes', () 
   scope.setWritable(false)
   const applied = applyPlugin({ configForms: configFormsOf(scope) })
   const page = applied.registrations.find(entry => entry.options.name === 'plugins.bundle.config')
-  const tree = applied.react.render(page.Component, { view: 'page' }).tree
-  const radios = []
-  walk(tree, node => { if (node.props?.type === 'radio') radios.push(node) })
-  assert.ok(radios.length > 0)
-  assert.equal(radios.every(node => node.props.disabled === true), true)
+  const tree = applied.react.render(page.Component, { view: 'page', ...(page.options.inject?.() ?? {}) }).tree
+  const controls = []
+  walk(tree, node => { if (node.type === 'stub-segmented-control') controls.push(node) })
+  assert.equal(controls.length, 3)
+  assert.equal(controls.every(node => node.props.disabled === true), true)
   let form = null
   walk(tree, node => { if (node.type === 'stub-settings-form') form = node })
   assert.equal(form.props.state.writable, false)
@@ -1541,7 +1551,7 @@ test('the rename dialog offers a field and a submit action', () => {
   walk(tree, node => {
     if (node.props?.className === 'dsm-rename-input') input = node
     if (node.props?.className === 'dsm-rename-form') form = node
-    if (node.props?.type === 'submit') save = node
+    if (node.type === 'stub-button' && node.props?.variant === 'primary') save = node
   })
   assert.ok(input && form && save, 'the dialog has a field, a form and a save button')
   // The submit itself (typed title → host call) is driven in the browser lane,
@@ -2772,7 +2782,7 @@ test('empty priority filter message and clear action render inside .dsm-project'
   let clearButton = null
   walk(projectNode, node => {
     if (node.props?.className === 'dsm-empty') projectEmpty = node
-    if (node.type === 'button' && node.props?.className === 'dsm-empty-action') clearButton = node
+    if ((node.type === 'button' || node.type === 'stub-button') && node.props?.className === 'dsm-empty-action') clearButton = node
   })
   assert.ok(projectEmpty, 'filter.empty renders inside .dsm-project')
   assert.ok(clearButton, 'filter.clear renders inside .dsm-empty')
