@@ -2,8 +2,8 @@
 id: session-manager-design-01-projection
 title: '专题一：左侧栏投影模型、虚拟子目录、工作区归档与存储契约'
 status: active
-version: 0.8.0
-updated: 2026-12-29
+version: 0.8.1
+updated: 2026-12-30
 ---
 
 # 专题一：左侧栏投影模型、虚拟子目录、工作区归档与存储契约

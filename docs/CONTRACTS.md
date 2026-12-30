@@ -2,9 +2,9 @@
 id: dsh-session-manager-contracts
 title: '外部契约真源（DSH >=0.3.0-rc.1 <0.5.0-0）'
 status: active
-version: 0.8.0
-target_host: 'DeepSeek Harness >=0.3.0-rc.1 <0.5.0-0 (verified on 0.4.0-rc.1)'
-updated: 2026-12-29
+version: 0.8.1
+target_host: 'DeepSeek Harness >=0.3.0-rc.1 <0.5.0-0 (verified on 0.4.0-rc.1 / 0.4.1-alpha.1)'
+updated: 2026-12-30
 ---
 
 # 外部契约真源（DSH `>=0.3.0-rc.1 <0.5.0-0`）

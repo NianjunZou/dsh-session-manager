@@ -2,8 +2,13 @@
 
 ## [Unreleased]
 
+## 0.8.1 - 2026-12-30
+
+### 变更与兼容核验
+
 - **DSH 0.4 UI 原语深度复用**：[src/client/body.js](src/client/body.js) 与 [src/client/styles.js](src/client/styles.js) 全面迁移至 `@deepseek-ai/dsh-client-ui-primitives`（`Button`、`Input`、`Menu`、`MenuSurface`、`Modal`、`Pill`、`SegmentedControl`、`SettingsForm`、`StateDot`、`Switch`、`Tag`、`Toast` 等）与 `--dsw-*` 语义化令牌，重新构建 [client/client.js](client/client.js)，并同步更新 [docs/CONTRACTS.md](docs/CONTRACTS.md) 与无障碍/契约/宿主对齐测试。
 - **渲染稳定性、Bundle 减重与仓内卫生治理**：`statusCache` 增设值相等引用复用以守卫 `React.memo(SessionRow)`，补齐 `writeClipboard` 原语回退与 `priority`/`takeover`/`archived-workspaces` 跨窗口 `storage` 同步；[scripts/build-client.mjs](scripts/build-client.mjs) 增加构建期注释与空行剥离；清理遗留 `.tgz` 与 `.dsh/task-contract.md` 追踪文件并将 `engines.node` 对齐至 `>=22.19`。
+- **DSH 0.4.1 兼容性核验**：在 `engines.dsh: ">=0.3.0-rc.1 <0.5.0-0"` 范围下核验对齐 DSH `0.4.0-rc.1`、`0.4.0-rc.2` 与 `0.4.1-alpha.1`（全部原语导出与 Host/Client 服务契约保持兼容，无需收窄历史兼容下界）。
 
 ## 0.8.0 - 2026-12-29
 
