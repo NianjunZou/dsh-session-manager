@@ -45,4 +45,5 @@ updated: 2026-12-29
   - `sidebar.footer.action`（`id: 'dsh-session-manager-takeover'`，一键回退/接管切换）
   - `plugins.bundle.config`（`key: '@pianner/dsh-session-manager'`，插件设置表单）
   - `conversation.session.header.actions`（`subagent-catalog`、`dsh-session-manager-workspace`、`dsh-session-manager-model`）与 `conversation.session.header.lineage`
+- **UI 原语（`@deepseek-ai/dsh-client-ui-primitives`）**：复用 `Button`、`Input`、`Menu`、`MenuSurface`、`Modal`、`Pill`、`SegmentedControl`、`SettingsForm`、`StateDot`、`Switch`、`Tag`、`Toast` 等官方原语与 `--dsw-*` 语义化样式令牌，替代手写控件与自研弹层样式。
 - **持久化存储（`@deepseek-ai/dsh-client-store`）**：使用 `createSnapshotStore(init, { persist: { name } })` 持久化 `dsh-plugin:dsh-session-manager:*` 键集；包缺失时回退纯内存 observable。

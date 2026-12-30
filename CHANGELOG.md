@@ -1,5 +1,9 @@
 # Changelog
 
+## [Unreleased]
+
+- **DSH 0.4 UI 原语深度复用**：[src/client/body.js](src/client/body.js) 与 [src/client/styles.js](src/client/styles.js) 全面迁移至 `@deepseek-ai/dsh-client-ui-primitives`（`Button`、`Input`、`Menu`、`MenuSurface`、`Modal`、`Pill`、`SegmentedControl`、`SettingsForm`、`StateDot`、`Switch`、`Tag`、`Toast` 等）与 `--dsw-*` 语义化令牌，重新构建 [client/client.js](client/client.js)，并同步更新 [docs/CONTRACTS.md](docs/CONTRACTS.md) 与无障碍/契约/宿主对齐测试。
+
 ## 0.8.0 - 2026-12-29
 
 ### 路线 A 架构重构与 DSH 0.4 原生能力复用
