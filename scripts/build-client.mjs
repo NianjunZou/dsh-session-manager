@@ -56,11 +56,31 @@ function indent(source, spaces) {
   return source.split('\n').map(line => (line === '' ? '' : pad + line)).join('\n')
 }
 
+/**
+ * Strip standalone full-line comments and non-banner block comments cleanly
+ * without touching string literals or code structure, shrinking `client/client.js`.
+ */
+function stripCommentsAndBlanks(source) {
+  const withoutBlockComments = source.replace(/^\s*\/\*(?!\!)[\s\S]*?\*\/\s*$/gm, '')
+  const lines = withoutBlockComments.split('\n')
+  const kept = []
+  let prevBlank = false
+  for (const line of lines) {
+    const trimmed = line.trim()
+    if (trimmed.startsWith('//')) continue
+    const blank = trimmed.length === 0
+    if (blank && prevBlank) continue
+    prevBlank = blank
+    kept.push(line)
+  }
+  return kept.join('\n')
+}
+
 const inlined = MODULES.map((relPath) => {
   const source = inlineModule(readFileSync(resolve(root, relPath), 'utf8'), relPath)
-  return `    // ---- inlined from ${relPath} ----\n${indent(source, 4)}\n    // ---- end ${relPath} ----`
+  return indent(stripCommentsAndBlanks(source), 4)
 }).join('\n\n')
-const body = readFileSync(BODY, 'utf8')
+const body = stripCommentsAndBlanks(readFileSync(BODY, 'utf8'))
 
 const bundle = `/*!
  * ${PLUGIN_ID} — generated client bundle. DO NOT EDIT.

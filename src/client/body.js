@@ -130,6 +130,8 @@ function observable(initial) {
  * @param {Function} require - the module loader's resolve function.
  * @returns {object} an observable of `{ [sessionId]: priorityId }`.
  */
+const PRIORITY_KEY = 'dsh-session-manager.priority'
+
 function priorityStore(require) {
   try {
     const { createSnapshotStore } = require('@deepseek-ai/dsh-client-store')
@@ -1674,6 +1676,8 @@ function SubagentRows(props) {
  * @returns {object|null}
  */
 function SubagentDropdown({ rootId, currentId, variant, title, openTitle, useSessions, useSessionStatus, actions, t, footer, keepEmpty = false }) {
+  const prevStatusCacheRef = useRef(new Map())
+
   const list = useSessions(snapshot => snapshot)
   const statuses = useSessionStatus ? useSessionStatus(value => value) : undefined
   const [open, setOpen] = useState(false)
@@ -1925,6 +1929,8 @@ function SubagentLineage(props) {
  * @returns {object|null}
  */
 function SessionWorkspaceBadge({ sessionId, useSessions, useWorkspaces, workspaceList, t }) {
+  const prevStatusCacheRef = useRef(new Map())
+
   const list = useSessions(snapshot => snapshot)
   const fromHook = typeof useWorkspaces === 'function' ? useWorkspaces(snapshot => snapshot) : undefined
   const fromStore = useSyncExternalStore(
@@ -2044,6 +2050,8 @@ function SessionManagerRegion(props) {
 
   const sectionScroller = (typeof useSectionScroller === 'function' ? useSectionScroller : useNoopSectionScroller)()
   const { getTriggerProps: getContextMenuTriggerProps } = (typeof useContextMenu === 'function' ? useContextMenu : useNoopContextMenu)()
+
+  const prevStatusCacheRef = useRef(new Map())
 
   const list = useSessions(snapshot => snapshot)
   const workspaceState = useWorkspaces(snapshot => snapshot)
@@ -2198,8 +2206,23 @@ function SessionManagerRegion(props) {
   // memoised and the region reads status in several derivations, so the identity
   // has to be stable across renders that changed neither input.
   const statusCache = useMemo(() => {
+    const prevMap = prevStatusCacheRef.current
     const cache = new Map()
-    for (const id of list?.ids || []) cache.set(id, statusOf(id, { rollup, statusSnapshot: statuses }))
+    for (const id of list?.ids || []) {
+      const next = statusOf(id, { rollup, statusSnapshot: statuses })
+      const prev = prevMap.get(id)
+      const same = prev !== undefined
+        && prev.waiting === next.waiting
+        && prev.unread === next.unread
+        && prev.running === next.running
+        && prev.activity.self === next.activity.self
+        && prev.activity.since === next.activity.since
+        && prev.activity.subagents.running === next.activity.subagents.running
+        && prev.activity.jobs.own === next.activity.jobs.own
+        && prev.activity.jobs.subtree === next.activity.jobs.subtree
+      cache.set(id, same ? prev : next)
+    }
+    prevStatusCacheRef.current = cache
     return cache
   }, [list, rollup, statuses])
   const statusOfId = useCallback(
@@ -4151,6 +4174,15 @@ function apply(ctx) {
       } else if (event.key === UI_STATE_KEY) {
         if (event.newValue === null) { uiState.set(UI_STATE_INIT); return }
         try { uiState.set(JSON.parse(event.newValue)) } catch { /* ignore malformed remote value */ }
+      } else if (event.key === PRIORITY_KEY) {
+        if (event.newValue === null) { priorities.set({}); return }
+        try { priorities.set(JSON.parse(event.newValue)) } catch { /* ignore malformed remote value */ }
+      } else if (event.key === TAKEOVER_KEY) {
+        if (event.newValue === null) { takeover.set({ mode: 'on' }); return }
+        try { takeover.set(JSON.parse(event.newValue)) } catch { /* ignore malformed remote value */ }
+      } else if (event.key === ARCHIVED_WORKSPACES_KEY) {
+        if (event.newValue === null) { workspaceArchive.set(ARCHIVED_WORKSPACES_INIT); return }
+        try { workspaceArchive.set(JSON.parse(event.newValue)) } catch { /* ignore malformed remote value */ }
       }
     }
     window.addEventListener('storage', onStorage)
@@ -4291,6 +4323,10 @@ function apply(ctx) {
         createWorkspace: input => ctx.workspaces.create(input),
         reportFailure: report,
         copyText: (text) => invoke(async () => {
+          if (typeof writeClipboardPrimitive === 'function') {
+            const ok = await writeClipboardPrimitive(text)
+            if (ok !== false) return
+          }
           if (navigator.clipboard?.writeText) { await navigator.clipboard.writeText(text); return }
           throw new Error(hostT('notice.copyFailed'))
         }),
@@ -4343,10 +4379,10 @@ function apply(ctx) {
           Promise.resolve(desktopFiles.open({ path, action: 'reveal' })).then((result) => {
             if (result?.ok !== false) return
             const message = result.error?.message || hostT('notice.revealFailed')
-            noticeSource.set(`${hostT('notice.revealFailed')}：${message}`, 'warn')
+            noticeSource.set(`${hostT('notice.revealFailed')}: ${message}`, 'warn')
             console.warn('[dsh-session-manager] reveal workspace path failed', result.error)
           }).catch((error) => {
-            noticeSource.set(`${hostT('notice.revealFailed')}：${error?.message || String(error)}`, 'warn')
+            noticeSource.set(`${hostT('notice.revealFailed')}: ${error?.message || String(error)}`, 'warn')
             console.warn('[dsh-session-manager] reveal workspace path failed', error)
           })
         },
