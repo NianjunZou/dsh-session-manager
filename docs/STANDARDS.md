@@ -2,7 +2,7 @@
 id: dsh-session-manager-standards
 title: '研发合规基线、文档规范与迭代升级 SOP'
 status: active
-version: 0.8.1
+version: 0.8.2
 target_host: 'DeepSeek Harness >=0.3.0-rc.1 <0.5.0-0'
 updated: 2026-12-30
 ---

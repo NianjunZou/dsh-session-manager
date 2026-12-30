@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+## 0.8.2 - 2026-12-30
+
+### Fixed
+- **插件设置页摘要视图与局部错误边界**：[src/client/body.js](src/client/body.js) 与 [src/client/copy.js](src/client/copy.js) 为 `SessionManagerConfigPage` 增加 `view === 'summary'` 轻量摘要分支及基于 `FailureNotice`（含 `Button` 回退）的 `ConfigErrorBoundary`，重编 [client/client.js](client/client.js) 并补充契约单测，防止配置页异常触发宿主 `SlotErrorBoundary` 摘槽。
+
 ## 0.8.1 - 2026-12-30
 
 ### 变更与兼容核验

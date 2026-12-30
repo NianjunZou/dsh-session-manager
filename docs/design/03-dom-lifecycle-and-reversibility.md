@@ -2,7 +2,7 @@
 id: session-manager-design-03-dom-lifecycle
 title: '专题三：排他槽位接管、DOM 标记生命周期与停用可逆性'
 status: active
-version: 0.8.1
+version: 0.8.2
 updated: 2026-12-30
 ---
 
