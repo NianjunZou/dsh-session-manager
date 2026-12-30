@@ -1475,6 +1475,9 @@ window.__ModuleLoader__.load({
       'config.takeoverOn': '接管中',
       'config.takeoverOff': '已回到官方会话区',
       'config.loading': '正在读取配置…',
+      'config.summary': '配置会话列表缩进、行密度、默认展开行数与左侧接管状态。',
+      'config.renderFailed': '会话管理器设置页渲染失败。',
+      'config.retry': '重试',
       'config.unavailable': '宿主当前没有提供这份配置。',
       'config.readonly': '当前设置文档只读。',
       'config.save': '保存',
@@ -1735,6 +1738,9 @@ window.__ModuleLoader__.load({
       'config.takeoverOn': 'Taken over',
       'config.takeoverOff': 'Shipped list restored',
       'config.loading': 'Reading configuration…',
+      'config.summary': 'Configure sidebar indentation, row density, page size, and sidebar takeover.',
+      'config.renderFailed': 'Failed to render Session Manager settings.',
+      'config.retry': 'Retry',
       'config.unavailable': 'The host does not serve this configuration.',
       'config.readonly': 'This settings document is read-only.',
       'config.save': 'Save',
@@ -2104,7 +2110,7 @@ window.__ModuleLoader__.load({
     const primitives = require('@deepseek-ai/dsh-client-ui-primitives')
 
     const {
-      Button, Input, Menu, MenuSurface, Modal, Pill, SegmentedControl, SettingsForm, StateDot, Switch, Tag, Toast,
+      Button, FailureNotice, Input, Menu, MenuSurface, Modal, Pill, SegmentedControl, SettingsForm, StateDot, Switch, Tag, Toast,
       writeClipboard: writeClipboardPrimitive,
       IconSearchOutlineRegular, IconSlidersTwoOutlineRegular, IconProjectAddOutlineRegular,
       IconFolderCloseRegular, IconFolderOpenRegular, IconChevronDownOutlineRegular,
@@ -5151,7 +5157,41 @@ window.__ModuleLoader__.load({
       ))
     }
 
-    function SessionManagerConfigPage({ t, scope, takeover, setTakeover }) {
+    const ConfigErrorBoundary = typeof React.Component === 'function'
+      ? class ConfigErrorBoundary extends React.Component {
+        constructor(props) {
+          super(props)
+          this.state = { error: null }
+        }
+
+        static getDerivedStateFromError(error) {
+          return { error }
+        }
+
+        componentDidCatch(error) {
+          console.error('[dsh-session-manager] config page render error:', error)
+        }
+
+        render() {
+          if (this.state.error) {
+            const detail = this.state.error?.message ? String(this.state.error.message) : ''
+            const message = detail ? `${this.props.message} (${detail})` : this.props.message
+            return FailureNotice
+              ? h(FailureNotice, {
+                message,
+                retryLabel: this.props.retryLabel,
+                onRetry: () => this.setState({ error: null }),
+              })
+              : h('div', { className: 'dsm-config-root', role: 'alert' },
+                h('p', { className: 'dsm-config-note' }, message),
+                h(Button, { size: 'sm', variant: 'outline', onClick: () => this.setState({ error: null }) }, this.props.retryLabel))
+          }
+          return this.props.children
+        }
+      }
+      : null
+
+    function SessionManagerConfigBody({ t, scope, takeover, setTakeover }) {
       const subscribe = useCallback(listener => scope.subscribe(listener), [scope])
       const getSnapshot = useCallback(() => scope.getSnapshot(), [scope])
       const snapshot = useSyncExternalStore(subscribe, getSnapshot)
@@ -5252,6 +5292,18 @@ window.__ModuleLoader__.load({
               onChange: (next) => setTakeover(next),
             })),
           h('p', { className: 'dsm-config-note' }, t('config.note'))))
+    }
+
+    function SessionManagerConfigPage(props) {
+      const { t, view } = props
+      if (view === 'summary') return t('config.summary')
+      const content = h(SessionManagerConfigBody, props)
+      return ConfigErrorBoundary
+        ? h(ConfigErrorBoundary, {
+          message: t('config.renderFailed'),
+          retryLabel: t('config.retry'),
+        }, content)
+        : content
     }
 
     const inject = ['slots', 'sessions', 'workspaces', 'uiWorkspace', 'locale']

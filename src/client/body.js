@@ -31,7 +31,7 @@ const primitives = require('@deepseek-ai/dsh-client-ui-primitives')
 const {
   // `Toast` is the shell's own transient banner: it portals to the body, so the
   // one-time hint after yielding is not clipped by the sidebar foot.
-  Button, Input, Menu, MenuSurface, Modal, Pill, SegmentedControl, SettingsForm, StateDot, Switch, Tag, Toast,
+  Button, FailureNotice, Input, Menu, MenuSurface, Modal, Pill, SegmentedControl, SettingsForm, StateDot, Switch, Tag, Toast,
   writeClipboard: writeClipboardPrimitive,
   // The shipped icon set: text glyphs read as a different weight and baseline
   // than every other affordance in the shell, which is what makes a region
@@ -3867,7 +3867,41 @@ function RenameDialog({ request, onSubmit, onCancel, t }) {
  *   plugin-owned state and edits it outside the settings document.
  * @returns {object} the form (or its loading line).
  */
-function SessionManagerConfigPage({ t, scope, takeover, setTakeover }) {
+const ConfigErrorBoundary = typeof React.Component === 'function'
+  ? class ConfigErrorBoundary extends React.Component {
+    constructor(props) {
+      super(props)
+      this.state = { error: null }
+    }
+
+    static getDerivedStateFromError(error) {
+      return { error }
+    }
+
+    componentDidCatch(error) {
+      console.error('[dsh-session-manager] config page render error:', error)
+    }
+
+    render() {
+      if (this.state.error) {
+        const detail = this.state.error?.message ? String(this.state.error.message) : ''
+        const message = detail ? `${this.props.message} (${detail})` : this.props.message
+        return FailureNotice
+          ? h(FailureNotice, {
+            message,
+            retryLabel: this.props.retryLabel,
+            onRetry: () => this.setState({ error: null }),
+          })
+          : h('div', { className: 'dsm-config-root', role: 'alert' },
+            h('p', { className: 'dsm-config-note' }, message),
+            h(Button, { size: 'sm', variant: 'outline', onClick: () => this.setState({ error: null }) }, this.props.retryLabel))
+      }
+      return this.props.children
+    }
+  }
+  : null
+
+function SessionManagerConfigBody({ t, scope, takeover, setTakeover }) {
   // Bind through wrappers: the shared form is a service object and its methods
   // are called with that object as receiver, not as a bare function.
   const subscribe = useCallback(listener => scope.subscribe(listener), [scope])
@@ -3973,6 +4007,18 @@ function SessionManagerConfigPage({ t, scope, takeover, setTakeover }) {
           onChange: (next) => setTakeover(next),
         })),
       h('p', { className: 'dsm-config-note' }, t('config.note'))))
+}
+
+function SessionManagerConfigPage(props) {
+  const { t, view } = props
+  if (view === 'summary') return t('config.summary')
+  const content = h(SessionManagerConfigBody, props)
+  return ConfigErrorBoundary
+    ? h(ConfigErrorBoundary, {
+      message: t('config.renderFailed'),
+      retryLabel: t('config.retry'),
+    }, content)
+    : content
 }
 
 /** Required client services; `jobs` is fetched lazily because a build may omit it. */

@@ -176,7 +176,7 @@ function loadBundle() {
       const marker = name => props => ({ type: `stub-${name}`, props: props || {}, children: [] })
       const base = {
         StateDot: marker('statedot'), Menu: marker('menu'), MenuSurface: marker('menu-surface'), Modal: marker('modal'),
-        Button: marker('button'), Input: marker('input'), Switch: marker('switch'),
+        Button: marker('button'), FailureNotice: marker('failure-notice'), Input: marker('input'), Switch: marker('switch'),
         SegmentedControl: marker('segmented-control'), Pill: marker('pill'), Tag: marker('tag'),
         SettingsForm: marker('settings-form'), Toast: marker('toast'),
         writeClipboard: async (text) => { clipboardWrites.push(text); return true },
@@ -2840,4 +2840,78 @@ test('useSectionScroller and useContextMenu bind to body and rows cleanly', () =
     ['session', 'w1-a'],
     ['workspace', 'w1'],
   ])
+})
+
+test('plugins.bundle.config supports summary view and ErrorBoundary fallback', () => {
+  const scope = { getSnapshot: () => ({ status: 'ready', value: {} }), subscribe: () => () => {}, mutate: async () => true }
+  const applied = applyPlugin({ configForms: { get: () => scope } })
+  const configEntry = applied.registrations.find(entry => entry.options.name === 'plugins.bundle.config')
+  assert.ok(configEntry, 'plugins.bundle.config must register')
+  const injected = configEntry.options.inject()
+  assert.equal(configEntry.Component({ ...injected, view: 'summary' }), '配置会话列表缩进、行密度、默认展开行数与左侧接管状态。')
+
+  // Load with React.Component to exercise the boundary class.
+  let registration = null
+  const sandbox = {
+    console,
+    navigator: {},
+    document: { head: { append: () => {} }, createElement: () => ({ setAttribute() {}, remove() {} }), addEventListener: () => {}, removeEventListener: () => {} },
+    AbortController,
+    queueMicrotask,
+    window: { setInterval: () => 1, clearInterval: () => {}, setTimeout: () => 1, clearTimeout: () => {}, addEventListener: () => {}, removeEventListener: () => {}, __ModuleLoader__: { load(opts) { registration = opts } } },
+  }
+  sandbox.globalThis = sandbox
+  runInNewContext(readFileSync(new URL('../client/client.js', import.meta.url), 'utf8'), sandbox)
+  class FakeComponent {
+    constructor(props) { this.props = props; this.state = {} }
+    setState(partial) {
+      const next = typeof partial === 'function' ? partial(this.state, this.props) : partial
+      this.state = { ...this.state, ...next }
+    }
+  }
+  const fakeReact = {
+    Component: FakeComponent,
+    Fragment: 'Fragment',
+    memo: c => c,
+    createElement: (type, props, ...children) => ({ type, props: props ?? {}, children }),
+    useState: init => [typeof init === 'function' ? init() : init, () => {}],
+    useEffect: () => {},
+    useMemo: fn => fn(),
+    useRef: init => ({ current: init }),
+    useCallback: fn => fn,
+    useSyncExternalStore: (_sub, snap) => snap(),
+  }
+  const FailureNotice = props => ({ type: 'stub-failure-notice', props })
+  const exportsWithComp = registration.factory(spec => {
+    if (spec === 'react') return fakeReact
+    if (spec === '@deepseek-ai/dsh-client-ui-primitives') {
+      return new Proxy({ FailureNotice, Button: props => ({ type: 'stub-button', props }) }, { get: (t, k) => t[k] ?? (() => null) })
+    }
+    throw new Error(`unexpected: ${spec}`)
+  })
+  const regs = []
+  exportsWithComp.apply({
+    effect: fn => fn(),
+    get: name => (name === 'configForms' ? { get: () => scope } : undefined),
+    inject: (names, cb) => {
+      if (names.includes('configForms')) cb({ get: n => (n === 'configForms' ? { get: () => scope } : undefined), effect: fn => fn(), slots: { inject: (_, c) => c(), register: (o, C) => { regs.push({ options: o, Component: C }); return () => {} } } })
+    },
+    locale: { register: () => () => {}, bind: () => k => k },
+    slots: { inject: (_, c) => c(), register: (o, C) => { regs.push({ options: o, Component: C }); return () => {} } },
+    uiWorkspace: {},
+    sessions: {},
+    workspaces: {},
+  })
+  const boundCfg = regs.find(entry => entry.options.name === 'plugins.bundle.config')
+  const el = boundCfg.Component({ ...boundCfg.options.inject(), view: 'page' })
+  const Boundary = el.type
+  assert.equal(Boundary.prototype instanceof FakeComponent, true)
+  const inst = new Boundary(el.props)
+  inst.state = Boundary.getDerivedStateFromError(new Error('crash'))
+  const fallback = inst.render()
+  assert.equal(fallback.type, FailureNotice)
+  assert.match(fallback.props.message, /config\.renderFailed.*crash/)
+  assert.equal(fallback.props.retryLabel, 'config.retry')
+  fallback.props.onRetry()
+  assert.equal(inst.state.error, null)
 })
