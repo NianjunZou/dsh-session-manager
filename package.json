@@ -31,7 +31,7 @@
     "check": "node scripts/check.mjs && npm run verify",
     "build": "node scripts/build-client.mjs",
     "test:core": "node --test test/core.test.js",
-    "verify:align": "DSH_SOURCE=${DSH_SOURCE:-$HOME/deepseek-harness-0.4.0-alpha.1} node --test test/alignment.test.js",
+    "verify:align": "DSH_SOURCE=${DSH_SOURCE:-$HOME/deepseek-harness-0.4.0-rc.1} node --test test/alignment.test.js",
     "prepublishOnly": "npm run verify"
   },
   "keywords": [
@@ -55,7 +55,7 @@
     "url": "https://github.com/NianjunZou/dsh-session-manager/issues"
   },
   "engines": {
-    "node": ">=20",
+    "node": ">=22.19",
     "dsh": ">=0.3.0-rc.1 <0.5.0-0"
   },
   "dsh": {
